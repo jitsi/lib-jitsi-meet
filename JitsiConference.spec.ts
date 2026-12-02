@@ -1452,5 +1452,47 @@ describe('JitsiConference', () => {
 
             expect(conference._stopP2PSession).toHaveBeenCalled();
         });
+
+        it('doesn\'t fall back to a session restart after recovery is turned off', async () => {
+            let rejectRestart;
+
+            conference.restartJvbIce = () => new Promise((_, reject) => {
+                rejectRestart = reject;
+            });
+            proto._restartJvbIceWithFallback.call(conference);
+            proto.setMediaRecovery.call(conference, MediaRecovery.NONE);
+            rejectRestart(new Error('rejected'));
+            await Promise.resolve();
+            await Promise.resolve();
+
+            expect(conference._delayedIceFailed).toBeUndefined();
+        });
+
+        describe('when Jicofo rejects the session restart', () => {
+            const stopJvbSession = () => {
+                conference._endJvbIceConnectedPeriod = () => undefined;
+                conference.isP2PActive = () => true;
+                conference.jvbJingleSession = {
+                    peerconnection: {},
+                    terminate: (_success, failure) => failure({ msg: 'rejected', reason: 'error' })
+                };
+                conference.statistics = { stopRemoteStats: () => undefined };
+                proto._stopJvbSession.call(conference, { requestRestart: true, sendSessionTerminate: true });
+            };
+
+            it('fails the conference', () => {
+                stopJvbSession();
+
+                expect(conference.eventEmitter.emit)
+                    .toHaveBeenCalledWith(JitsiConferenceEvents.CONFERENCE_FAILED, JitsiConferenceErrors.ICE_FAILED);
+            });
+
+            it('stays in the conference with RESTART_ONLY', () => {
+                proto.setMediaRecovery.call(conference, MediaRecovery.RESTART_ONLY);
+                stopJvbSession();
+
+                expect(conference.eventEmitter.emit).not.toHaveBeenCalled();
+            });
+        });
     });
 });

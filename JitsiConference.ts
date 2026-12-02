@@ -371,8 +371,6 @@ export default class JitsiConference extends Listenable {
     private _audioSenderLimitReached?: boolean;
     private _videoSenderLimitReached?: boolean;
     private _firefoxP2pEnabled: boolean;
-    private _iceRecoveryCheckTimeout?: number;
-    private _iceRestartTimeout?: number;
     private _iceRestarts: number;
     private _jvbIceConnectedSince?: number;
     private _lastMediaConnectivity?: IMediaConnectivity;
@@ -2056,14 +2054,16 @@ export default class JitsiConference extends Listenable {
                 reason: JingleReasonCondition.CONNECTIVITY_ERROR,
                 reasonDescription: 'ICE FAILED'
             });
-        } else if (session && this.jvbJingleSession === session && this._mediaRecovery === MediaRecovery.NONE) {
+        } else if (this.jvbJingleSession === session && this._mediaRecovery === MediaRecovery.NONE) {
             logger.info('ICE failed, not recovering the media session');
         } else if (session && this.jvbJingleSession === session && this._iceRestarts < MAX_CONNECTION_RETRIES) {
             // Use an exponential backoff timer for ICE restarts.
             const jitterDelay = getJitterDelay(this._iceRestarts, 1000 /* min. delay */);
 
-            this._iceRestartTimeout = window.setTimeout(() => {
-                this._iceRestartTimeout = undefined;
+            setTimeout(() => {
+                if (this._mediaRecovery === MediaRecovery.NONE) {
+                    return;
+                }
                 this._iceRestarts++;
                 if (this.isIceRestartSupported()) {
                     logger.info(`Attempting an in-place ICE restart after ${jitterDelay}`);
@@ -2100,6 +2100,8 @@ export default class JitsiConference extends Listenable {
     private _restartJvbIceWithFallback(): void {
         const fallback = (message: string) => {
             if (this._mediaRecovery === MediaRecovery.NONE) {
+                logger.info(`${message}, not falling back to a session restart with media recovery off`);
+
                 return;
             }
 
@@ -2110,9 +2112,7 @@ export default class JitsiConference extends Listenable {
 
         this.restartJvbIce(IceRestartReason.ICE_FAILED)
             .then(() => {
-                this._iceRecoveryCheckTimeout = window.setTimeout(() => {
-                    this._iceRecoveryCheckTimeout = undefined;
-
+                setTimeout(() => {
                     const iceState = this.jvbJingleSession?.getIceConnectionState();
 
                     if (iceState !== 'connected' && iceState !== 'completed') {
@@ -2738,27 +2738,6 @@ export default class JitsiConference extends Listenable {
     }
 
     /**
-     * Sets how the JVB media session recovers when its ICE fails. {@link MediaRecovery.NONE} also cancels a restart
-     * already pending, so the conference stays without media instead of retrying, e.g. once the user hears the
-     * meeting by phone.
-     *
-     * @param {MediaRecovery} recovery - How to recover.
-     * @returns {void}
-     */
-    public setMediaRecovery(recovery: MediaRecovery): void {
-        logger.info(`Media recovery: ${recovery}`);
-        this._mediaRecovery = recovery;
-
-        if (recovery === MediaRecovery.NONE) {
-            window.clearTimeout(this._iceRestartTimeout);
-            window.clearTimeout(this._iceRecoveryCheckTimeout);
-            this._iceRestartTimeout = undefined;
-            this._iceRecoveryCheckTimeout = undefined;
-            this._delayedIceFailed?.cancel();
-        }
-    }
-
-    /**
      * Triggers an in-place ICE restart of the JVB session: Jicofo is asked to have the bridge create a new ICE
      * agent with fresh credentials while the old one keeps carrying media (make-before-break). The bridge's new
      * transport comes back asynchronously as a Jingle 'transport-info' and is applied by
@@ -2780,6 +2759,22 @@ export default class JitsiConference extends Listenable {
         }
 
         return session.restartIce(reason);
+    }
+
+    /**
+     * Sets how the JVB media session recovers when its ICE fails. Switching to {@link MediaRecovery.NONE} also drops
+     * the restarts that haven't started yet, e.g. once the user hears the meeting by phone.
+     *
+     * @param {MediaRecovery} recovery - How to recover.
+     * @returns {void}
+     */
+    public setMediaRecovery(recovery: MediaRecovery): void {
+        logger.info(`Media recovery: ${recovery}`);
+        this._mediaRecovery = recovery;
+
+        if (recovery === MediaRecovery.NONE) {
+            this._delayedIceFailed?.cancel();
+        }
     }
 
     /**
@@ -2842,7 +2837,9 @@ export default class JitsiConference extends Listenable {
                 this.jvbJingleSession = null;
             },
             error => {
-                if (requestRestart && sendSessionTerminate) {
+                if (requestRestart && sendSessionTerminate && this._mediaRecovery !== MediaRecovery.FULL) {
+                    logger.error('session-terminate for ice restart failed, staying in the conference without media');
+                } else if (requestRestart && sendSessionTerminate) {
                     logger.error('session-terminate for ice restart failed: reloading the client');
 
                     // Initiate a client reload if Jicofo responds to the session-terminate with an error.
@@ -3244,8 +3241,6 @@ export default class JitsiConference extends Listenable {
         }
 
         this._delayedIceFailed && this._delayedIceFailed.cancel();
-        window.clearTimeout(this._iceRestartTimeout);
-        window.clearTimeout(this._iceRecoveryCheckTimeout);
 
         this._maybeClearSITimeout();
 
