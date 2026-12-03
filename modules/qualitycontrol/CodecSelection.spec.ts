@@ -458,9 +458,46 @@ describe('Codec Selection', () => {
         });
     });
 
+    describe('When VP9 encode is broken on Firefox 154-162', () => {
+        let version: number;
+
+        beforeEach(() => {
+            spyOn(browser, 'isFirefox').and.returnValue(true);
+            spyOn(browser, 'isVersionLessThan').and.callFake(v => version < v);
+            spyOn(browser, 'isVersionGreaterThan').and.callFake(v => version > v);
+        });
+
+        it('moves VP9 behind VP8 in the jvb list on Firefox 159', () => {
+            version = 159;
+            qualityController = new QualityController(conference, {
+                jvb: { preferenceOrder: [ 'VP9', 'VP8' ] },
+                p2p: {}
+            });
+
+            const order = qualityController.codecController.getCodecPreferenceList('jvb');
+
+            // Demoted, not removed, so Firefox still receives VP9 from others.
+            expect(order).toContain(CodecMimeType.VP9);
+            expect(order.indexOf(CodecMimeType.VP8)).toBeLessThan(order.indexOf(CodecMimeType.VP9));
+        });
+
+        it('keeps VP9 first in the jvb list on Firefox 163', () => {
+            version = 163;
+            qualityController = new QualityController(conference, {
+                jvb: { preferenceOrder: [ 'VP9', 'VP8' ] },
+                p2p: {}
+            });
+
+            expect(qualityController.codecController.getCodecPreferenceList('jvb')[0]).toBe(CodecMimeType.VP9);
+        });
+    });
+
     describe('When AV1 decode is not supported on Firefox', () => {
         beforeEach(() => {
             spyOn(browser, 'isFirefox').and.returnValue(true);
+
+            // Keep VP9 enabled so its demotion doesn't depend on the version of the browser running the tests.
+            spyOn(browser, 'supportsVP9').and.returnValue(true);
         });
 
         it('removes AV1 from the jvb list on Firefox 156', () => {
