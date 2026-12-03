@@ -325,11 +325,17 @@ export default class BrowserCapabilities extends BrowserDetection {
      * Returns true if VP9 is supported by the client on the browser.
      *
      * Disabled on WebKit-based browsers (Safari/iOS). Firefox is supported on version 151+ (see:
-     * https://bugzilla.mozilla.org/show_bug.cgi?id=1633876).
+     * https://bugzilla.mozilla.org/show_bug.cgi?id=1633876), except 154-162, where the VP9 encoder stops producing
+     * frames for many sizes, e.g. screen captures (see: https://bugzilla.mozilla.org/show_bug.cgi?id=2073405).
      * @returns {boolean}
      */
     supportsVP9(): boolean {
-        return !this.isWebKitBased() && !(this.isFirefox() && this.isVersionLessThan(151));
+        if (this.isWebKitBased()) {
+            return false;
+        }
+
+        return !this.isFirefox()
+            || !(this.isVersionLessThan(151) || (this.isVersionGreaterThan(153) && this.isVersionLessThan(163)));
     }
 
     /**
