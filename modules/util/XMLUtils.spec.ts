@@ -2,12 +2,48 @@ import { $pres } from 'strophe.js';
 
 import {
     findFirstInChildElements,
+    getChildElementNS,
     getChildElementsByNamespace,
     getFirstChildElement,
     getLastChildElement,
     parseXML,
     stripXMLInvalidChars
 } from './XMLUtils';
+
+describe('getChildElementNS', () => {
+    const message = parseXML(''
+        + '<message xmlns="jabber:client">'
+            + '<subject xmlns="urn:example:other">other</subject>'
+            + '<o:body xmlns:o="urn:example:other">prefixed</o:body>'
+            + '<x xmlns="urn:example:x"><thread xmlns="jabber:client">nested</thread></x>'
+            + '<subject>own</subject>'
+        + '</message>').documentElement;
+
+    it('defaults to the namespace of the parent', () => {
+        expect(getChildElementNS(message, 'subject')?.textContent).toBe('own');
+        expect(getChildElementNS(message, 'body')).toBeNull();
+    });
+
+    it('matches the given namespace, with or without a prefix', () => {
+        expect(getChildElementNS(message, 'subject', 'urn:example:other')?.textContent).toBe('other');
+        expect(getChildElementNS(message, 'body', 'urn:example:other')?.textContent).toBe('prefixed');
+    });
+
+    it('only looks at direct children', () => {
+        expect(getChildElementNS(message, 'thread')).toBeNull();
+    });
+
+    it('matches children with no namespace under a parent with no namespace', () => {
+        const parent = parseXML('<parent><child>c</child></parent>').documentElement;
+
+        expect(getChildElementNS(parent, 'child')?.textContent).toBe('c');
+    });
+
+    it('returns null for a missing element', () => {
+        expect(getChildElementNS(null, 'subject')).toBeNull();
+        expect(getChildElementNS(undefined, 'subject')).toBeNull();
+    });
+});
 
 describe('stripXMLInvalidChars', () => {
     it('strips the XML-invalid C0 control characters', () => {

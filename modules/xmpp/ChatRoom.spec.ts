@@ -1878,6 +1878,55 @@ describe('ChatRoom', () => {
 
             expectSubjectUnchanged();
         });
+
+        describe('element namespaces', () => {
+            const groupchat = (from: string, children: string) => new DOMParser().parseFromString(''
+                + `<message to="user@example.com/res" from="${from}" type="groupchat" xmlns="jabber:client">`
+                    + children
+                + '</message>', 'text/xml').documentElement;
+
+            it('does not change the subject on a <subject> in another namespace', () => {
+                room.onMessage(groupchat(OCCUPANT_JID, '<subject xmlns="urn:example:other">Other</subject>'),
+                    OCCUPANT_JID);
+
+                expectSubjectUnchanged();
+            });
+
+            it('does not change the subject on a prefixed <subject> in another namespace', () => {
+                room.onMessage(
+                    groupchat(OCCUPANT_JID, '<o:subject xmlns:o="urn:example:other">Other</o:subject>'),
+                    OCCUPANT_JID);
+
+                expectSubjectUnchanged();
+            });
+
+            it('changes the subject on a <subject> with the message namespace given explicitly', () => {
+                room.onMessage(groupchat(SETTER_JID, '<subject xmlns="jabber:client">New subject</subject>'),
+                    SETTER_JID);
+
+                expect(room.subject).toEqual('New subject');
+                expect(emitterSpy).toHaveBeenCalledWith(XMPPEvents.SUBJECT_CHANGED, 'New subject');
+            });
+
+            it('reads the <subject> in the message namespace next to one in another namespace', () => {
+                room.onMessage(groupchat(SETTER_JID, ''
+                    + '<subject xmlns="urn:example:other">Other</subject>'
+                    + '<subject>New subject</subject>'), SETTER_JID);
+
+                expect(room.subject).toEqual('New subject');
+                expect(emitterSpy).toHaveBeenCalledWith(XMPPEvents.SUBJECT_CHANGED, 'New subject');
+            });
+
+            it('changes the subject when the <body> and <thread> are in another namespace', () => {
+                room.onMessage(groupchat(SETTER_JID, ''
+                    + '<subject>New subject</subject>'
+                    + '<body xmlns="urn:example:other">hello</body>'
+                    + '<thread xmlns="urn:example:other">t1</thread>'), SETTER_JID);
+
+                expect(room.subject).toEqual('New subject');
+                expect(emitterSpy).toHaveBeenCalledWith(XMPPEvents.SUBJECT_CHANGED, 'New subject');
+            });
+        });
     });
 
     describe('onPresenceUnavailable', () => {
