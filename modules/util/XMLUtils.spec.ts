@@ -1,4 +1,13 @@
-import { getFirstChildElement, getLastChildElement, parseXML, stripXMLInvalidChars } from './XMLUtils';
+import { $pres } from 'strophe.js';
+
+import {
+    findFirstInChildElements,
+    getChildElementsByNamespace,
+    getFirstChildElement,
+    getLastChildElement,
+    parseXML,
+    stripXMLInvalidChars
+} from './XMLUtils';
 
 describe('stripXMLInvalidChars', () => {
     it('strips the XML-invalid C0 control characters', () => {
@@ -82,5 +91,49 @@ describe('getFirstChildElement / getLastChildElement', () => {
         expect(getFirstChildElement(bare as unknown as Node)?.tagName).toBe('a');
         expect(getLastChildElement(bare as unknown as Node)?.tagName).toBe('b');
         expect(getLastChildElement(bare as unknown as Node, 'a')?.tagName).toBe('a');
+    });
+});
+
+describe('getChildElementsByNamespace / findFirstInChildElements', () => {
+    const NS = 'http://jabber.org/protocol/muc#user';
+
+    // The second <x> is in the urn:x namespace. Its q:xmlns attribute has the local name xmlns, so a
+    // [*|xmlns="..."] selector matches it, but the element is not in the muc#user namespace.
+    const parent = parseXML(''
+        + '<presence xmlns="jabber:client"> '
+            + `<x xmlns="${NS}" id="first"><status code="110"/></x>`
+            + `<x xmlns="urn:x" xmlns:q="urn:q" q:xmlns="${NS}" id="other-ns"><status code="307"/></x>`
+            + `<x id="no-ns"><status code="307"/></x>`
+            + `<other xmlns="${NS}" id="other-tag"/>`
+            + `<wrapper><x xmlns="${NS}" id="nested"><status code="307"/></x></wrapper>`
+            + `<x xmlns="${NS}" id="last"><item role="none"/></x>`
+        + ' </presence>').documentElement;
+
+    it('return only the direct children with the tag name and their own xmlns', () => {
+        expect(getChildElementsByNamespace(parent, 'x', NS).map(e => e.getAttribute('id')))
+            .toEqual([ 'first', 'last' ]);
+    });
+
+    it('do not return an element of another namespace which has a prefixed xmlns attribute', () => {
+        expect(findFirstInChildElements(parent, 'x', NS, ':scope>status[code="307"]')).toBeNull();
+    });
+
+    it('search the selector in each matching child, in document order', () => {
+        const status = findFirstInChildElements(parent, 'x', NS, ':scope>status[code="110"]');
+
+        expect((status?.parentNode as Element)?.getAttribute('id')).toBe('first');
+        expect(findFirstInChildElements(parent, 'x', NS, ':scope>item')?.getAttribute('role')).toBe('none');
+    });
+
+    it('match an element built with Strophe', () => {
+        const pres = $pres().c('x', { xmlns: NS }).c('status', { code: '110' }).tree();
+
+        expect(getChildElementsByNamespace(pres, 'x', NS).length).toBe(1);
+        expect(findFirstInChildElements(pres, 'x', NS, ':scope>status[code="110"]')).not.toBeNull();
+    });
+
+    it('return nothing for a missing node', () => {
+        expect(getChildElementsByNamespace(null, 'x', NS)).toEqual([]);
+        expect(findFirstInChildElements(undefined, 'x', NS, ':scope>status')).toBeNull();
     });
 });

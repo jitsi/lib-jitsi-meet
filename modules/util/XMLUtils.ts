@@ -168,6 +168,66 @@ export function getLastChildElement(node: Node | null | undefined, tagName?: str
 }
 
 /**
+ * Gets the child elements of a node which have a given tag name and declare a given namespace with their own xmlns
+ * attribute, skipping text and other non-element nodes.
+ *
+ * Use this instead of a `[*|xmlns="..."]` selector when the namespace of the element must be checked. That selector
+ * matches an attribute with the local name xmlns in any namespace, so it also matches an element of another namespace
+ * which has a prefixed attribute such as `q:xmlns="..."`.
+ *
+ * @param node - The parent node.
+ * @param tagName - The tag name of the child elements.
+ * @param namespace - The namespace of the child elements.
+ * @returns The matching child elements, in document order.
+ */
+export function getChildElementsByNamespace(
+        node: Node | null | undefined,
+        tagName: string,
+        namespace: string): Element[] {
+    if (!node) {
+        return [];
+    }
+    const childNodes = node.childNodes;
+    const result: Element[] = [];
+
+    for (let i = 0; i < childNodes.length; i++) {
+        const child = childNodes[i] as Element;
+
+        if (child.nodeType === 1 && child.tagName === tagName && child.getAttribute('xmlns') === namespace) {
+            result.push(child);
+        }
+    }
+
+    return result;
+}
+
+/**
+ * Finds the first element which matches a selector in the child elements of a node which have a given tag name and
+ * namespace. The child elements are checked in document order. See {@link getChildElementsByNamespace}.
+ *
+ * @param node - The parent node.
+ * @param tagName - The tag name of the child elements.
+ * @param namespace - The namespace of the child elements.
+ * @param selector - CSS selector string, relative to each child element (for example `:scope>status[code="110"]`).
+ * @returns The first matching element or null.
+ */
+export function findFirstInChildElements(
+        node: Node | null | undefined,
+        tagName: string,
+        namespace: string,
+        selector: string): Element | null {
+    for (const child of getChildElementsByNamespace(node, tagName, namespace)) {
+        const element = findFirst(child, selector);
+
+        if (element) {
+            return element;
+        }
+    }
+
+    return null;
+}
+
+/**
  * Checks if any elements match the selector within the given element.
  * @param element - The element or document to search within.
  * @param selector - CSS selector string.
