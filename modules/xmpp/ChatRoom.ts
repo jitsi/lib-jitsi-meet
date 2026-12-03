@@ -20,6 +20,7 @@ import {
     findFirst,
     findFirstInChildElements,
     getAttribute,
+    getChildElementNS,
     getChildElementsByNamespace,
     getText,
     stripXMLInvalidChars
@@ -1711,10 +1712,12 @@ export default class ChatRoom extends Listenable {
         // XEP-0045 §8.1: only a groupchat message with a <subject> and no <body> or <thread> changes the subject.
         // Any other message with a <subject> is an ordinary message, and the room does not handle it as a subject
         // change. The room sends a subject change from the bare room jid or from the jid of the occupant that set it.
+        // The three elements count only in the namespace of the message (jabber:client), as they do for the room:
+        // a <subject> in another namespace is an ordinary child element, and the room relays it from any occupant.
         const subject = type === 'groupchat'
-            && !exists(msg, ':scope>body')
-            && !exists(msg, ':scope>thread')
-            && findFirst(msg, ':scope>subject');
+            && !getChildElementNS(msg, 'body')
+            && !getChildElementNS(msg, 'thread')
+            && getChildElementNS(msg, 'subject');
 
         if (subject) {
             const subjectText = getText(subject);
