@@ -168,6 +168,41 @@ export function getLastChildElement(node: Node | null | undefined, tagName?: str
 }
 
 /**
+ * Gets the first direct child element with a given local name in a given namespace, which defaults to the namespace
+ * of the parent element.
+ *
+ * A CSS type selector such as `:scope>subject` matches an element by its local name in any namespace. Use this when
+ * the namespace matters, for example to find the `<subject>` of a `jabber:client` message the way an XMPP server
+ * does, where a `<subject>` in another namespace is a different element.
+ *
+ * @param element - The parent element.
+ * @param localName - The local name of the child element.
+ * @param namespaceURI - The namespace of the child element. Defaults to the namespace of the parent element.
+ * @returns The first matching child element, or null.
+ */
+export function getChildElementNS(
+        element: Element | null | undefined,
+        localName: string,
+        namespaceURI: string | null = element?.namespaceURI ?? null): Element | null {
+    if (!element) {
+        return null;
+    }
+    const childNodes = element.childNodes;
+
+    for (let i = 0; i < childNodes.length; i++) {
+        const child = childNodes[i] as Element;
+
+        if (child.nodeType === 1
+                && child.localName === localName
+                && (child.namespaceURI ?? null) === namespaceURI) {
+            return child;
+        }
+    }
+
+    return null;
+}
+
+/**
  * Checks if any elements match the selector within the given element.
  * @param element - The element or document to search within.
  * @param selector - CSS selector string.
