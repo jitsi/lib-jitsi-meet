@@ -221,6 +221,11 @@ const JINGLE_SI_TIMEOUT: number = 5000;
 const JVB_ICE_RESTART_RECOVERY_TIMEOUT = 15000;
 
 /**
+ * How long (ms) JVB ICE must stay connected before restoring the retry budget.
+ */
+const JVB_ICE_STABLE_DURATION = 60000;
+
+/**
  * How many consecutive stats samples must show P2P on a costlier path than the JVB before falling back. ICE keeps
  * looking for a better pair after the session comes up, so a single sample can still reflect the relayed pair that
  * got it connected.
@@ -366,6 +371,7 @@ export default class JitsiConference extends Listenable {
     private _videoSenderLimitReached?: boolean;
     private _firefoxP2pEnabled: boolean;
     private _iceRestarts: number;
+    private _jvbIceConnectedSince?: number;
     private _lastMediaConnectivity?: IMediaConnectivity;
     private _unsubscribers: Array<() => void>;
     private _xmpp: XMPP;
@@ -695,6 +701,9 @@ export default class JitsiConference extends Listenable {
 
         this._onIceConnectionRestored = this._onIceConnectionRestored.bind(this);
         this.room.addListener(XMPPEvents.CONNECTION_RESTORED, this._onIceConnectionRestored);
+
+        this._onIceConnectionStateChanged = this._onIceConnectionStateChanged.bind(this);
+        this.room.addListener(XMPPEvents.ICE_CONNECTION_STATE_CHANGED, this._onIceConnectionStateChanged);
 
         this._onP2PTerminationRequired = this._onP2PTerminationRequired.bind(this);
         this.room.addListener(XMPPEvents.P2P_TERMINATION_REQUIRED, this._onP2PTerminationRequired);
@@ -1660,6 +1669,7 @@ export default class JitsiConference extends Listenable {
      */
     private _acceptJvbIncomingCall(jingleSession: JingleSessionPC, jingleOffer: Element, now: number): void {
         // Accept incoming call
+        this._endJvbIceConnectedPeriod();
         this.jvbJingleSession = jingleSession;
         this.room.connectionTimes['session.initiate'] = now;
         this._sendConferenceJoinAnalyticsEvent();
@@ -1974,6 +1984,34 @@ export default class JitsiConference extends Listenable {
         if (session.isP2P === this.isP2PActive()) {
             this.eventEmitter.emit(JitsiConferenceEvents.CONNECTION_INTERRUPTED);
         }
+    }
+
+    /**
+     * Restores the retry budget after an uninterrupted period of JVB ICE connectivity.
+     * @param {JingleSessionPC} session - The Jingle session whose ICE state changed.
+     * @param {RTCIceConnectionState} state - The new ICE connection state.
+     */
+    private _onIceConnectionStateChanged(session: JingleSessionPC, state: RTCIceConnectionState): void {
+        if (session !== this.jvbJingleSession) {
+            return;
+        }
+
+        if (state === 'connected' || state === 'completed') {
+            this._jvbIceConnectedSince ??= window.performance.now();
+        } else {
+            this._endJvbIceConnectedPeriod();
+        }
+    }
+
+    /**
+     * Restores the retry budget if ICE stayed connected long enough before disconnecting or ending the session.
+     */
+    private _endJvbIceConnectedPeriod(): void {
+        if (this._jvbIceConnectedSince !== undefined
+                && window.performance.now() - this._jvbIceConnectedSince >= JVB_ICE_STABLE_DURATION) {
+            this._iceRestarts = 0;
+        }
+        this._jvbIceConnectedSince = undefined;
     }
 
     /**
@@ -2739,6 +2777,8 @@ export default class JitsiConference extends Listenable {
             return;
         }
 
+        this._endJvbIceConnectedPeriod();
+
         // Remove remote JVB tracks.
         !this.isP2PActive() && this._removeRemoteJVBTracks();
 
@@ -3195,6 +3235,7 @@ export default class JitsiConference extends Listenable {
             XMPPEvents.CONNECTION_ESTABLISHED,
             this._onIceConnectionEstablished
         );
+        room.removeListener(XMPPEvents.ICE_CONNECTION_STATE_CHANGED, this._onIceConnectionStateChanged);
 
         room.removeListener(
             XMPPEvents.CONFERENCE_PROPERTIES_CHANGED,
@@ -4519,6 +4560,7 @@ export default class JitsiConference extends Listenable {
             `Call ended: ${reasonCondition} - ${reasonText} P2P ?${
                 jingleSession.isP2P}`);
         if (jingleSession === this.jvbJingleSession) {
+            this._endJvbIceConnectedPeriod();
             this.wasStopped = true;
 
             Statistics.sendAnalytics(
