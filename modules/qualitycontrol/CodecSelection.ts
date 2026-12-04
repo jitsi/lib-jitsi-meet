@@ -249,6 +249,22 @@ export class CodecSelection {
     }
 
     /**
+     * Returns the codecs that the local endpoint can switch to when it is limited by CPU, from the highest to the
+     * lowest complexity.
+     *
+     * @param {VideoType} videoType - The video type of the local video track.
+     * @returns {Array<string>}
+     */
+    getCodecsByComplexity(videoType: VideoType): string[] {
+        const session = this.conference.getActiveMediaSession();
+        const codecOrder = this.codecPreferenceOrder[session?.isP2P ? 'p2p' : 'jvb'] ?? [];
+
+        // AV1 is costly to encode on mobile, so a mobile client never switches to it for relief.
+        return VIDEO_CODECS_BY_COMPLEXITY[videoType]
+            .filter(val => codecOrder.includes(val) && !(browser.isMobileDevice() && val === CodecMimeType.AV1));
+    }
+
+    /**
      * Changes the codec preference order.
      *
      * @param {JitsiLocalTrack} localTrack - The local video track.
@@ -260,8 +276,7 @@ export class CodecSelection {
         const connectionType = session.isP2P ? 'p2p' : 'jvb';
         const codecOrder = this.codecPreferenceOrder[connectionType];
         const videoType = localTrack.getVideoType();
-        const codecsByVideoType = VIDEO_CODECS_BY_COMPLEXITY[videoType]
-            .filter(val => Boolean(codecOrder.find(supportedCodec => supportedCodec === val)));
+        const codecsByVideoType = this.getCodecsByComplexity(videoType);
         const codecIndex = codecsByVideoType.findIndex(val => val === codec.toLowerCase());
 
         // Do nothing if we are using the lowest complexity codec already.
@@ -269,7 +284,8 @@ export class CodecSelection {
             return false;
         }
 
-        const newCodec = codecsByVideoType[codecIndex + 1];
+        // A codec that isn't in the list is never switched to, so move to the lowest complexity one.
+        const newCodec = codecsByVideoType[codecIndex === -1 ? codecsByVideoType.length - 1 : codecIndex + 1];
 
         if (videoType === VideoType.CAMERA) {
             const idx = codecOrder.findIndex(val => val === newCodec);
