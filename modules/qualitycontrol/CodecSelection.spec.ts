@@ -255,6 +255,26 @@ describe('Codec Selection', () => {
             // Expect the local endpoint to continue sending VP9.
             expect(jingleSession.setVideoCodecs).toHaveBeenCalledWith([ 'vp8', 'vp9', 'av1' ], undefined);
         });
+
+        it('and switches the screenshare from VP8 to AV1 on desktop', () => {
+            const localTrack = new MockLocalTrack('1', 1080, VideoType.DESKTOP);
+
+            spyOn(browser, 'isMobileDevice').and.returnValue(false);
+
+            expect(qualityController.codecController.changeCodecPreferenceOrder(localTrack, 'vp8')).toBe(true);
+            expect(qualityController.codecController.screenshareCodec.jvb).toBe('av1');
+        });
+
+        it('and does not switch the screenshare to AV1 on mobile', () => {
+            const localTrack = new MockLocalTrack('1', 1080, VideoType.DESKTOP);
+
+            spyOn(browser, 'isMobileDevice').and.returnValue(true);
+
+            expect(qualityController.codecController.changeCodecPreferenceOrder(localTrack, 'vp9')).toBe(true);
+            expect(qualityController.codecController.screenshareCodec.jvb).toBe('vp8');
+            expect(qualityController.codecController.changeCodecPreferenceOrder(localTrack, 'vp8')).toBe(false);
+            expect(qualityController.codecController.screenshareCodec.jvb).toBe('vp8');
+        });
     });
 
     describe('when codec switching should be triggered based on outbound-rtp stats', () => {
@@ -335,6 +355,31 @@ describe('Codec Selection', () => {
             await nextTick(60000);
 
             expect(jingleSession.setVideoCodecs).toHaveBeenCalledWith([ 'vp8', 'vp9', 'av1' ], undefined);
+        });
+
+        it('and lowers lastN when a mobile screenshare is already on VP8', () => {
+            const localTrack = new MockLocalTrack('1', 1080, VideoType.DESKTOP);
+            const sourceStats = {
+                avgEncodeTime: 12,
+                codec: CodecMimeType.VP8,
+                encodeResolution: 720,
+                qualityLimitationReason: 'cpu' as any,
+                localTrack: localTrack as any,
+                timestamp: 1,
+                tpc: tpc as any
+            };
+            const data = new FixedSizeArray(10);
+
+            spyOn(browser, 'isMobileDevice').and.returnValue(true);
+            spyOn(qualityController, '_lowerOrRaiseLastN').and.returnValue(true);
+            data.add(sourceStats);
+            qualityController._encodeTimeStats = new Map();
+            qualityController._encodeTimeStats.set(localTrack.rtcId, data);
+
+            qualityController._performQualityOptimizations(sourceStats);
+
+            expect(qualityController._limitedByCpuTimeout).toBeUndefined();
+            expect(qualityController._lowerOrRaiseLastN).toHaveBeenCalledWith(true);
         });
     });
 
