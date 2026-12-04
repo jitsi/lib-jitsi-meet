@@ -9,6 +9,7 @@ import browser from '../browser';
 import Listenable from '../util/Listenable';
 import { safeCounterIncrement } from '../util/MathUtil';
 
+import { isAudioOutputManagerEnabled } from './AudioOutputManager';
 import BridgeChannel from './BridgeChannel';
 import JitsiLocalTrack from './JitsiLocalTrack';
 import RTCUtils from './RTCUtils';
@@ -16,6 +17,13 @@ import TraceablePeerConnection from './TraceablePeerConnection';
 
 
 const logger = getLogger('rtc:RTC');
+
+// Chromium's 'default' entry carries the OS default output in its label and groupId, so this changes when it does.
+const getAudioOutputsKey = (devices = []) => devices
+    .filter(device => device.kind === 'audiooutput')
+    .map(({ deviceId, groupId, label }) => `${deviceId}|${groupId}|${label}`)
+    .sort()
+    .join();
 
 /**
  * The counter used to generated id numbers assigned to peer connections
@@ -130,12 +138,13 @@ export default class RTC extends Listenable {
         // The forwarded sources change listener.
         this._forwardedSourcesChangeListener = this._onForwardedSourcesChanged.bind(this);
 
+        this._audioOutputsKey = getAudioOutputsKey(RTCUtils.getCurrentlyAvailableMediaDevices());
         this._onDeviceListChanged = this._onDeviceListChanged.bind(this);
         this._updateAudioOutputForAudioTracks = this._updateAudioOutputForAudioTracks.bind(this);
 
         // Switch audio output device on all remote audio tracks. Local audio
-        // tracks handle this event by themselves.
-        if (RTCUtils.isDeviceChangeAvailable('output')) {
+        // tracks handle this event by themselves. The audio output manager switches all of them otherwise.
+        if (RTCUtils.isDeviceChangeAvailable('output') && !isAudioOutputManagerEnabled()) {
             RTCUtils.addListener(
                 RTCEvents.AUDIO_OUTPUT_DEVICE_CHANGED,
                 this._updateAudioOutputForAudioTracks
@@ -227,15 +236,29 @@ export default class RTC extends Listenable {
     }
 
     /**
-     * Callback invoked when the list of known audio and video devices has
-     * been updated. Attempts to update the known available audio output
-     * devices.
+     * Callback invoked when the list of known audio and video devices has been updated. When the audio outputs
+     * changed, re-applies the selected output to the remote audio elements that are not on it, e.g. after a failed
+     * switch. Elements on the default output follow the OS default without a switch.
      *
+     * @param {MediaDeviceInfo[]} devices - The new list of devices.
      * @private
      * @returns {void}
      */
-    _onDeviceListChanged() {
-        this._updateAudioOutputForAudioTracks(RTCUtils.getAudioOutputDevice());
+    _onDeviceListChanged(devices = []) {
+        const audioOutputsKey = getAudioOutputsKey(devices);
+        const deviceId = RTCUtils.getAudioOutputDevice();
+
+        if (audioOutputsKey === this._audioOutputsKey) {
+            return;
+        }
+        this._audioOutputsKey = audioOutputsKey;
+
+        // The selected output was unplugged; the application picks another one.
+        if (deviceId !== 'default' && deviceId !== ''
+                && !devices.some(device => device.kind === 'audiooutput' && device.deviceId === deviceId)) {
+            return;
+        }
+        this._updateAudioOutputForAudioTracks(deviceId);
     }
 
     /**
@@ -786,7 +809,8 @@ export default class RTC extends Listenable {
         const remoteAudioTracks = this.getRemoteTracks(MediaType.AUDIO);
 
         for (const track of remoteAudioTracks) {
-            track.setAudioOutput(deviceId);
+            track.setAudioOutput(deviceId)
+                .catch(error => logger.warn(`Failed to set the audio output of ${track}`, error));
         }
     }
 }
