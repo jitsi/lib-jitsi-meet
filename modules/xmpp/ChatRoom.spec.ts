@@ -1879,4 +1879,126 @@ describe('ChatRoom', () => {
             expectSubjectUnchanged();
         });
     });
+
+    describe('onPresenceUnavailable - muc#user namespace', () => {
+        const ROOM_JID = 'someroom@muc.example.com';
+        const MY_JID = `${ROOM_JID}/abc123`;
+        const OTHER_JID = `${ROOM_JID}/other1`;
+        const MUC_USER = 'http://jabber.org/protocol/muc#user';
+
+        // An element in another namespace with an attribute that has the local name xmlns and the muc#user value.
+        const OTHER_NS_X = `<x xmlns="urn:x" xmlns:q="urn:q" q:xmlns="${MUC_USER}">`;
+
+        let room: ChatRoom;
+        let emitterSpy: jasmine.Spy;
+        let doLeave: jasmine.Spy;
+
+        const presence = (from: string, content: string) => new DOMParser().parseFromString(''
+            + `<presence to="user@example.com/res" from="${from}" type="unavailable" xmlns="jabber:client">`
+                + content
+            + '</presence>', 'text/xml').documentElement;
+
+        const emittedEvents = () => emitterSpy.calls.allArgs().map(args => args[0]);
+
+        beforeEach(() => {
+            const xmpp = {
+                moderator: new Moderator({
+                    options: {}
+                } as any),
+                options: {},
+                addListener: () => {} // eslint-disable-line no-empty-function
+            };
+
+            doLeave = jasmine.createSpy('doLeave');
+            room = new ChatRoom(
+                { emuc: { doLeave } } as unknown as XmppConnection,
+                ROOM_JID,
+                'password',
+                xmpp as any,
+                {} /* options */);
+            room.myroomjid = MY_JID;
+            emitterSpy = spyOn(room.eventEmitter, 'emit');
+        });
+
+        it('handles the kick of the local participant', () => {
+            room.onPresenceUnavailable(presence(MY_JID, ''
+                + `<x xmlns="${MUC_USER}">`
+                    + '<item affiliation="none" role="none"><actor nick="Moderator"/><reason>Bye</reason></item>'
+                    + '<status code="110"/><status code="307"/>'
+                + '</x>'), MY_JID);
+
+            expect(emitterSpy).toHaveBeenCalledWith(XMPPEvents.KICKED, true, 'Moderator', 'abc123', 'Bye', false);
+            expect(doLeave).toHaveBeenCalledWith(ROOM_JID);
+        });
+
+        it('handles the leave of another occupant whose presence has kick status codes in another namespace', () => {
+            room.onPresenceUnavailable(presence(OTHER_JID, ''
+                + OTHER_NS_X
+                    + '<status code="110"/><status code="307"/>'
+                    + '<item affiliation="none" role="none"><actor nick="Moderator"/><reason>Bye</reason></item>'
+                + '</x>'
+                + `<x xmlns="${MUC_USER}"><item affiliation="none" role="none"/></x>`), OTHER_JID);
+
+            expect(emittedEvents()).not.toContain(XMPPEvents.KICKED);
+            expect(emittedEvents()).not.toContain(XMPPEvents.MUC_LEFT);
+            expect(emitterSpy).toHaveBeenCalledWith(XMPPEvents.MUC_MEMBER_LEFT, OTHER_JID, undefined);
+            expect(doLeave).not.toHaveBeenCalled();
+        });
+
+        it('handles the destroy of the room', () => {
+            room.onPresenceUnavailable(presence(MY_JID, ''
+                + `<x xmlns="${MUC_USER}">`
+                    + '<item affiliation="none" role="none"/>'
+                    + '<destroy jid="other@muc.example.com"><reason>Moved</reason></destroy>'
+                + '</x>'), MY_JID);
+
+            expect(emitterSpy).toHaveBeenCalledWith(XMPPEvents.MUC_DESTROYED, 'Moved', 'other@muc.example.com');
+            expect(doLeave).toHaveBeenCalledWith(ROOM_JID);
+        });
+
+        it('does not read a destroy element in another namespace', () => {
+            room.onPresenceUnavailable(presence(OTHER_JID, ''
+                + OTHER_NS_X
+                    + '<destroy jid="other@muc.example.com"><reason>Moved</reason></destroy>'
+                + '</x>'
+                + `<x xmlns="${MUC_USER}"><item affiliation="none" role="none"/></x>`), OTHER_JID);
+
+            expect(emittedEvents()).not.toContain(XMPPEvents.MUC_DESTROYED);
+            expect(emitterSpy).toHaveBeenCalledWith(XMPPEvents.MUC_MEMBER_LEFT, OTHER_JID, undefined);
+            expect(doLeave).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('onMessage - display-name namespace', () => {
+        it('does not read a display-name element in another namespace', () => {
+            const xmpp = {
+                moderator: new Moderator({
+                    options: {}
+                } as any),
+                options: {},
+                addListener: () => {} // eslint-disable-line no-empty-function
+            };
+            const room = new ChatRoom({} as XmppConnection, 'jid', 'password', xmpp as any, {} /* options */);
+            const emitterSpy = spyOn(room.eventEmitter, 'emit');
+            const msgStr = '' +
+                '<message to="jid" from="fromjid" type="groupchat" id="msg1" xmlns="jabber:client">' +
+                    '<body>Hello</body>' +
+                    '<display-name xmlns="urn:x" xmlns:q="urn:q" q:xmlns="http://jitsi.org/protocol/display-name" source="token">Other Name</display-name>' +
+                '</message>';
+            const msg = new DOMParser().parseFromString(msgStr, 'text/xml').documentElement;
+
+            room.onMessage(msg, `${room.roomjid}/nick1`);
+            expect(emitterSpy).toHaveBeenCalledWith(
+                XMPPEvents.MESSAGE_RECEIVED,
+                `${room.roomjid}/nick1`,
+                'Hello',
+                room.myroomjid,
+                null, // stamp
+                undefined, // displayName
+                false, // isVisitorMessage
+                'msg1', // messageId
+                undefined, // source
+                null); // replyToId
+        });
+    });
 });
