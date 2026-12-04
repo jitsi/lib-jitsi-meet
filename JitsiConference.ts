@@ -223,7 +223,7 @@ const JVB_ICE_RESTART_RECOVERY_TIMEOUT = 15000;
 /**
  * How long (ms) JVB ICE must stay connected before restoring the retry budget.
  */
-const JVB_ICE_RESTART_RESET_DELAY = 60000;
+const JVB_ICE_STABLE_DURATION = 60000;
 
 /**
  * How many consecutive stats samples must show P2P on a costlier path than the JVB before falling back. ICE keeps
@@ -370,8 +370,8 @@ export default class JitsiConference extends Listenable {
     private _audioSenderLimitReached?: boolean;
     private _videoSenderLimitReached?: boolean;
     private _firefoxP2pEnabled: boolean;
-    private _iceRestartCountResetTimeout?: number;
     private _iceRestarts: number;
+    private _jvbIceConnectedSince?: number;
     private _lastMediaConnectivity?: IMediaConnectivity;
     private _unsubscribers: Array<() => void>;
     private _xmpp: XMPP;
@@ -1669,7 +1669,7 @@ export default class JitsiConference extends Listenable {
      */
     private _acceptJvbIncomingCall(jingleSession: JingleSessionPC, jingleOffer: Element, now: number): void {
         // Accept incoming call
-        this._clearIceRestartCountResetTimeout();
+        this._endJvbIceConnectedPeriod();
         this.jvbJingleSession = jingleSession;
         this.room.connectionTimes['session.initiate'] = now;
         this._sendConferenceJoinAnalyticsEvent();
@@ -1996,36 +1996,22 @@ export default class JitsiConference extends Listenable {
             return;
         }
 
-        if (state !== 'connected' && state !== 'completed') {
-            this._clearIceRestartCountResetTimeout();
-
-            return;
+        if (state === 'connected' || state === 'completed') {
+            this._jvbIceConnectedSince ??= window.performance.now();
+        } else {
+            this._endJvbIceConnectedPeriod();
         }
-
-        if (this._iceRestartCountResetTimeout !== undefined) {
-            return;
-        }
-
-        // A pending restart can be counted after ICE has already recovered.
-        this._iceRestartCountResetTimeout = window.setTimeout(() => {
-            this._iceRestartCountResetTimeout = undefined;
-
-            if (session === this.jvbJingleSession) {
-                const currentState = session.getIceConnectionState();
-
-                if (currentState === 'connected' || currentState === 'completed') {
-                    this._iceRestarts = 0;
-                }
-            }
-        }, JVB_ICE_RESTART_RESET_DELAY);
     }
 
     /**
-     * Cancels a pending retry count reset.
+     * Restores the retry budget if ICE stayed connected long enough before disconnecting or ending the session.
      */
-    private _clearIceRestartCountResetTimeout(): void {
-        window.clearTimeout(this._iceRestartCountResetTimeout);
-        this._iceRestartCountResetTimeout = undefined;
+    private _endJvbIceConnectedPeriod(): void {
+        if (this._jvbIceConnectedSince !== undefined
+                && window.performance.now() - this._jvbIceConnectedSince >= JVB_ICE_STABLE_DURATION) {
+            this._iceRestarts = 0;
+        }
+        this._jvbIceConnectedSince = undefined;
     }
 
     /**
@@ -2791,7 +2777,7 @@ export default class JitsiConference extends Listenable {
             return;
         }
 
-        this._clearIceRestartCountResetTimeout();
+        this._endJvbIceConnectedPeriod();
 
         // Remove remote JVB tracks.
         !this.isP2PActive() && this._removeRemoteJVBTracks();
@@ -3209,7 +3195,6 @@ export default class JitsiConference extends Listenable {
         }
 
         this._delayedIceFailed && this._delayedIceFailed.cancel();
-        this._clearIceRestartCountResetTimeout();
 
         this._maybeClearSITimeout();
 
@@ -4575,7 +4560,7 @@ export default class JitsiConference extends Listenable {
             `Call ended: ${reasonCondition} - ${reasonText} P2P ?${
                 jingleSession.isP2P}`);
         if (jingleSession === this.jvbJingleSession) {
-            this._clearIceRestartCountResetTimeout();
+            this._endJvbIceConnectedPeriod();
             this.wasStopped = true;
 
             Statistics.sendAnalytics(
