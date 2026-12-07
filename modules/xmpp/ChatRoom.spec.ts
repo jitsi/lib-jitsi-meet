@@ -1880,7 +1880,7 @@ describe('ChatRoom', () => {
         });
     });
 
-    describe('onPresenceUnavailable - muc#user namespace', () => {
+    describe('onPresenceUnavailable', () => {
         const ROOM_JID = 'someroom@muc.example.com';
         const MY_JID = `${ROOM_JID}/abc123`;
         const OTHER_JID = `${ROOM_JID}/other1`;
@@ -1943,6 +1943,16 @@ describe('ChatRoom', () => {
             expect(emittedEvents()).not.toContain(XMPPEvents.MUC_LEFT);
             expect(emitterSpy).toHaveBeenCalledWith(XMPPEvents.MUC_MEMBER_LEFT, OTHER_JID, undefined);
             expect(doLeave).not.toHaveBeenCalled();
+        });
+
+        it('handles the leave of another occupant whose presence has an ignore element', () => {
+            (room as any).members[OTHER_JID] = {};
+            room.onPresenceUnavailable(presence(OTHER_JID, ''
+                + '<ignore xmlns="http://jitsi.org/jitmeet/"/>'
+                + `<x xmlns="${MUC_USER}"><item affiliation="none" role="none"/></x>`), OTHER_JID);
+
+            expect(emitterSpy).toHaveBeenCalledWith(XMPPEvents.MUC_MEMBER_LEFT, OTHER_JID, undefined);
+            expect((room as any).members[OTHER_JID]).toBeUndefined();
         });
 
         it('handles the destroy of the room', () => {
