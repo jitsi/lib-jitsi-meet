@@ -1533,12 +1533,6 @@ export default class ChatRoom extends Listenable {
      * @internal
      */
     onPresenceUnavailable(pres: Element, from: string): boolean {
-        // ignore presence
-        // Use *|xmlns to match xmlns attributes across any namespace (CSS Selectors Level 3)
-        if (exists(pres, ':scope>ignore[*|xmlns="http://jitsi.org/jitmeet/"]')) {
-            return true;
-        }
-
         // room destroyed ?
         const destroySelect = findInMucUser(pres, ':scope>destroy');
 
