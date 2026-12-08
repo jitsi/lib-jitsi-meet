@@ -25,6 +25,12 @@ describe('JitsiConference', () => {
         let session: jasmine.SpyObj<JingleSessionPC>;
         let restart: jasmine.Spy;
         let conferenceFailed: jasmine.Spy;
+        let iceFailedEvent: jasmine.Spy;
+
+        const iceFailedWith = (mediaRecovery: MediaRecovery) => jasmine.objectContaining({
+            action: 'jvb.ice.failed',
+            attributes: jasmine.objectContaining({ mediaRecovery })
+        });
 
         function startJvbSession(): void {
             const peerconnection = jasmine.createSpyObj<TraceablePeerConnection>('JVB peer connection',
@@ -81,6 +87,7 @@ describe('JitsiConference', () => {
             restart = spyOn<any>(conference, '_restartJvbIceWithFallback');
             conferenceFailed = jasmine.createSpy('conference failed');
             conference.on(JitsiConferenceEvents.CONFERENCE_FAILED, conferenceFailed);
+            iceFailedEvent = spyOn(Statistics, 'sendAnalyticsAndLog');
         });
 
         afterEach(async () => {
@@ -161,6 +168,7 @@ describe('JitsiConference', () => {
 
                 expect(restart).toHaveBeenCalledTimes(3);
                 expect(conferenceFailed).toHaveBeenCalledOnceWith(JitsiConferenceErrors.ICE_FAILED);
+                expect(iceFailedEvent).toHaveBeenCalledOnceWith(iceFailedWith(MediaRecovery.FULL));
             });
 
             it('stays in the conference with NONE', () => {
@@ -169,6 +177,7 @@ describe('JitsiConference', () => {
 
                 expect(restart).toHaveBeenCalledTimes(3);
                 expect(conferenceFailed).not.toHaveBeenCalled();
+                expect(iceFailedEvent).toHaveBeenCalledOnceWith(iceFailedWith(MediaRecovery.NONE));
             });
 
             it('stays in the conference with RESTART_ONLY, without getting the restarts back', () => {
@@ -180,6 +189,7 @@ describe('JitsiConference', () => {
 
                 expect(restart).toHaveBeenCalledTimes(3);
                 expect(conferenceFailed).not.toHaveBeenCalled();
+                expect(iceFailedEvent).toHaveBeenCalledOnceWith(iceFailedWith(MediaRecovery.RESTART_ONLY));
             });
 
             it('restores retries after a minute of continuous ICE even when timers are delayed', () => {
@@ -319,11 +329,26 @@ describe('JitsiConference', () => {
                 expect(conferenceFailed).toHaveBeenCalledOnceWith(JitsiConferenceErrors.ICE_FAILED);
             });
 
-            it('stays in the conference with RESTART_ONLY', () => {
+            it('stays in the conference with RESTART_ONLY, without the closed session', () => {
                 conference.setMediaRecovery(MediaRecovery.RESTART_ONLY);
                 stopJvbSession();
 
                 expect(conferenceFailed).not.toHaveBeenCalled();
+                expect(conference.jvbJingleSession).toBeNull();
+            });
+
+            it('keeps a session that Jicofo started before the request failed', () => {
+                let fail: (error: object) => void;
+
+                conference.setMediaRecovery(MediaRecovery.RESTART_ONLY);
+                session.terminate.and.callFake((_success, failure) => {
+                    fail = failure;
+                });
+                conference._stopJvbSession({ requestRestart: true, sendSessionTerminate: true });
+                startJvbSession();
+                fail({ reason: 'timeout' });
+
+                expect(conference.jvbJingleSession).toBe(session);
             });
         });
     });

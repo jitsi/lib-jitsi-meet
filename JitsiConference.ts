@@ -2060,9 +2060,7 @@ export default class JitsiConference extends Listenable {
             return;
         }
 
-        if (this._mediaRecovery === MediaRecovery.NONE) {
-            logger.info('ICE failed, not recovering the media session');
-        } else if (this._iceRestarts < MAX_CONNECTION_RETRIES) {
+        if (this._mediaRecovery !== MediaRecovery.NONE && this._iceRestarts < MAX_CONNECTION_RETRIES) {
             // Use an exponential backoff timer for ICE restarts.
             const jitterDelay = getJitterDelay(this._iceRestarts, 1000 /* min. delay */);
 
@@ -2080,17 +2078,25 @@ export default class JitsiConference extends Listenable {
                     this._delayedIceFailed.start();
                 }
             }, jitterDelay);
+
+            return;
+        }
+
+        Statistics.sendAnalyticsAndLog(
+            createJvbIceFailedEvent(
+                AnalyticsEvents.ACTION_JVB_ICE_FAILED,
+                {
+                    mediaRecovery: this._mediaRecovery,
+                    participantId: this.myUserId(),
+                    userRegion: this.options.config.deploymentInfo?.userRegion
+                }));
+
+        if (this._mediaRecovery === MediaRecovery.NONE) {
+            logger.info('ICE failed, not recovering the media session');
         } else if (this._mediaRecovery === MediaRecovery.RESTART_ONLY) {
             logger.warn('ICE failed after the attempts to re-establish it, staying in the conference without media');
         } else {
             logger.warn('ICE failed, force reloading the conference after failed attempts to re-establish ICE');
-            Statistics.sendAnalyticsAndLog(
-                createJvbIceFailedEvent(
-                    AnalyticsEvents.ACTION_JVB_ICE_FAILED,
-                    {
-                        participantId: this.myUserId(),
-                        userRegion: this.options.config.deploymentInfo?.userRegion
-                    }));
             this.eventEmitter.emit(JitsiConferenceEvents.CONFERENCE_FAILED, JitsiConferenceErrors.ICE_FAILED);
         }
     }
@@ -2769,7 +2775,8 @@ export default class JitsiConference extends Listenable {
 
     /**
      * Sets how the JVB media session recovers when its ICE fails. Switching to {@link MediaRecovery.NONE} also drops
-     * the restarts that haven't started yet, e.g. once the user hears the meeting by phone.
+     * the restarts that haven't started yet, e.g. once the user hears the meeting by phone. Leaving it only affects
+     * later failures: an ICE failure that it ignored isn't recovered.
      *
      * @param {MediaRecovery} recovery - How to recover.
      * @returns {void}
@@ -2835,7 +2842,9 @@ export default class JitsiConference extends Listenable {
         logger.info('Stopping stats for jvb connection');
         this.statistics.stopRemoteStats(this.jvbJingleSession.peerconnection);
 
-        this.jvbJingleSession.terminate(
+        const session = this.jvbJingleSession;
+
+        session.terminate(
             () => {
                 if (requestRestart && sendSessionTerminate) {
                     logger.info('session-terminate for ice restart - done');
@@ -2845,6 +2854,12 @@ export default class JitsiConference extends Listenable {
             error => {
                 if (requestRestart && sendSessionTerminate && this._mediaRecovery !== MediaRecovery.FULL) {
                     logger.error('session-terminate for ice restart failed, staying in the conference without media');
+
+                    // The session is closed, whether Jicofo rejected the request or didn't reply. One that Jicofo
+                    // started meanwhile stays.
+                    if (this.jvbJingleSession === session) {
+                        this.jvbJingleSession = null;
+                    }
                 } else if (requestRestart && sendSessionTerminate) {
                     logger.error('session-terminate for ice restart failed: reloading the client');
 
