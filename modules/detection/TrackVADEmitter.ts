@@ -1,9 +1,62 @@
+import { getLogger } from '@jitsi/logger';
+
 import JitsiLocalTrack from '../RTC/JitsiLocalTrack';
 import RTC from '../RTC/RTC';
 import EventEmitter from '../util/EventEmitter';
 import { createAudioContext } from '../webaudio/WebAudioUtils';
 
 import { DetectionEvents } from './DetectionEvents';
+
+const logger = getLogger('vad:TrackVADEmitter');
+
+/**
+ * The name the PCM capture processor is registered with in the audio worklet.
+ */
+export const PCM_PROCESSOR_NAME = 'jitsi-vad-pcm-capture';
+
+/**
+ * The PCM capture processor, run in the audio worklet: it collects the (mono) samples of its input in buffers of
+ * {@code bufferSize} samples and posts each full buffer to the node, as a ScriptProcessorNode of that buffer size
+ * hands them over. Any message to the processor drops the samples collected so far. It is kept as a string, loaded
+ * from a blob URL, so that it needs neither a build step nor a file of its own.
+ */
+export const PCM_PROCESSOR_SOURCE = `
+class PCMCaptureProcessor extends AudioWorkletProcessor {
+    constructor(options) {
+        super();
+        this._buffer = new Float32Array(options.processorOptions.bufferSize);
+        this._length = 0;
+        this.port.onmessage = () => {
+            this._length = 0;
+        };
+    }
+
+    process(inputs) {
+        const samples = inputs[0] && inputs[0][0];
+
+        if (samples) {
+            let offset = 0;
+
+            while (offset < samples.length) {
+                const count = Math.min(samples.length - offset, this._buffer.length - this._length);
+
+                this._buffer.set(samples.subarray(offset, offset + count), this._length);
+                this._length += count;
+                offset += count;
+
+                if (this._length === this._buffer.length) {
+                    this.port.postMessage(this._buffer);
+                    this._length = 0;
+                }
+            }
+        }
+
+        return true;
+    }
+}
+
+registerProcessor('${PCM_PROCESSOR_NAME}', PCMCaptureProcessor);
+`;
 
 export interface IVadProcessor {
     calculateAudioFrameVAD: (pcmSample: Float32Array | number[]) => number;
@@ -16,8 +69,10 @@ export type ScriptProcessorNodeType = ScriptProcessorNode;
 export type MediaStreamAudioSourceNodeType = MediaStreamAudioSourceNode;
 
 /**
- * Connects an audio JitsiLocalTrack to a vadProcessor using WebAudio ScriptProcessorNode.
- * Once an object is created audio from the local track flows through the ScriptProcessorNode as raw PCM.
+ * Connects an audio JitsiLocalTrack to a vadProcessor using a WebAudio AudioWorkletNode, or a ScriptProcessorNode where
+ * the audio worklet cannot be loaded: browsers without AudioWorklet (Firefox before 76, Safari before 14.1), or a
+ * Content Security Policy which does not allow blob: scripts.
+ * Once an object is created audio from the local track flows through the processing node as raw PCM.
  * The PCM is processed by the injected vad module and a voice activity detection score is obtained, the
  * score is published to consumers via an EventEmitter.
  * After work is done with this service the destroy method needs to be called for a proper cleanup.
@@ -32,14 +87,14 @@ export default class TrackVADEmitter extends EventEmitter {
     private _audioContext: AudioContextType;
     private _vadSampleSize: number;
     private _audioSource!: MediaStreamAudioSourceNodeType;
-    private _audioProcessingNode!: ScriptProcessorNodeType;
+    private _audioProcessingNode!: AudioWorkletNode | ScriptProcessorNodeType;
     private _destroyed?: boolean;
 
     /**
      * Constructor.
      *
-     * @param {number} procNodeSampleRate - Sample rate of the ScriptProcessorNode. Possible values  256, 512, 1024,
-     *  2048, 4096, 8192, 16384. Passing other values will default to closes neighbor.
+     * @param {number} procNodeSampleRate - The number of PCM samples the processing node hands over at a time. Possible
+     *  values  256, 512, 1024, 2048, 4096, 8192, 16384, the buffer sizes a ScriptProcessorNode accepts.
      * @param {Object} vadProcessor - VAD processor that allows us to calculate VAD score for PCM samples.
      * @param {JitsiLocalTrack} jitsiLocalTrack - JitsiLocalTrack corresponding to micDeviceId.
      */
@@ -47,7 +102,7 @@ export default class TrackVADEmitter extends EventEmitter {
         super();
 
         /**
-         * Sample rate of the ScriptProcessorNode.
+         * The number of PCM samples the processing node hands over at a time.
          */
         this._procNodeSampleRate = procNodeSampleRate;
 
@@ -62,7 +117,7 @@ export default class TrackVADEmitter extends EventEmitter {
         this._localTrack = jitsiLocalTrack;
 
         /**
-         * Buffer to hold residue PCM resulting after a ScriptProcessorNode callback
+         * Buffer to hold residue PCM resulting after the processing node handed over PCM.
          */
         this._bufferResidue = new Float32Array([]);
 
@@ -78,12 +133,11 @@ export default class TrackVADEmitter extends EventEmitter {
         this._vadSampleSize = vadProcessor.getSampleLength();
 
         /**
-         * Event listener function that will be called by the ScriptProcessNode with raw PCM data, depending on the set
+         * Event listener functions that will be called by the processing node with raw PCM data, depending on the set
          * sample rate.
          */
         this._onAudioProcess = this._onAudioProcess.bind(this);
-
-        this._initializeAudioContext();
+        this._onWorkletMessage = this._onWorkletMessage.bind(this);
     }
 
     /**
@@ -112,7 +166,9 @@ export default class TrackVADEmitter extends EventEmitter {
                 throw new Error(`Failed to create jitsi local track for device id: ${micDeviceId}`);
             }
 
-            return new TrackVADEmitter(procNodeSampleRate, vadProcessor, localTrack[0]);
+            const emitter = new TrackVADEmitter(procNodeSampleRate, vadProcessor, localTrack[0]);
+
+            return emitter._initializeAudioContext().then(() => emitter);
 
             // We have no exception handling at this point as there is nothing to clean up, the vadProcessor
             // life cycle is handled by whoever created this instance.
@@ -122,34 +178,81 @@ export default class TrackVADEmitter extends EventEmitter {
     /**
      * Sets up the audio graph in the AudioContext.
      *
-     * @returns {void}
+     * @returns {Promise<void>}
      */
-    _initializeAudioContext(): void {
+    async _initializeAudioContext(): Promise<void> {
         this._audioSource = this._audioContext.createMediaStreamSource(this._localTrack.stream);
 
-        // TODO AudioProcessingNode is deprecated in the web audio specifications and the recommended replacement
-        // is audio worklet, however at the point of implementation AudioProcessingNode was still de de facto way
-        // of achieving this functionality and supported in all major browsers as opposed to audio worklet which
-        // was only available in Chrome. This todo is just a reminder that we should replace AudioProcessingNode
-        // with audio worklet when it's mature enough and has more browser support.
-        // We don't need stereo for determining the VAD score so we create a single channel processing node.
-        this._audioProcessingNode = this._audioContext.createScriptProcessor(this._procNodeSampleRate, 1, 1);
+        try {
+            this._audioProcessingNode = await this._createWorkletNode();
+        } catch (error) {
+            logger.warn('Cannot load the audio worklet, falling back to a ScriptProcessorNode', error);
+
+            // We don't need stereo for determining the VAD score so we create a single channel processing node.
+            this._audioProcessingNode = this._audioContext.createScriptProcessor(this._procNodeSampleRate, 1, 1);
+        }
+    }
+
+    /**
+     * Creates the AudioWorkletNode which hands over the PCM of the track, off the main thread.
+     *
+     * @returns {Promise<AudioWorkletNode>}
+     */
+    async _createWorkletNode(): Promise<AudioWorkletNode> {
+        const url = URL.createObjectURL(new Blob([ PCM_PROCESSOR_SOURCE ], { type: 'application/javascript' }));
+
+        try {
+            await this._audioContext.audioWorklet.addModule(url);
+        } finally {
+            URL.revokeObjectURL(url);
+        }
+
+        // We don't need stereo for determining the VAD score so the input is mixed down to a single channel.
+        return new AudioWorkletNode(this._audioContext, PCM_PROCESSOR_NAME, {
+            channelCount: 1,
+            channelCountMode: 'explicit',
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            outputChannelCount: [ 1 ],
+            processorOptions: {
+                bufferSize: this._procNodeSampleRate
+            }
+        });
     }
 
     /**
      * ScriptProcessorNode callback, the input parameters contains the PCM audio that is then sent to rnnoise.
-     * Rnnoise only accepts PCM samples of 480 bytes whereas the webaudio processor node can't sample at a multiple
-     * of 480 thus after each _onAudioProcess callback there will remain and PCM buffer residue equal
-     * to _procNodeSampleRate / 480 which will be added to the next sample buffer and so on.\
-     *
      *
      * @param {AudioProcessingEvent} audioEvent - Audio event.
      * @returns {void}
      * @fires VAD_SCORE_PUBLISHED
      */
     _onAudioProcess(audioEvent: AudioProcessingEvent): void {
+        this._processPCM(audioEvent.inputBuffer.getChannelData(0));
+    }
+
+    /**
+     * AudioWorkletNode message handler, the message contains the PCM audio that is then sent to rnnoise.
+     *
+     * @param {MessageEvent} event - Message from the PCM capture processor.
+     * @returns {void}
+     * @fires VAD_SCORE_PUBLISHED
+     */
+    _onWorkletMessage(event: MessageEvent<Float32Array>): void {
+        this._processPCM(event.data);
+    }
+
+    /**
+     * Rnnoise only accepts PCM samples of 480 bytes whereas the processing node can't sample at a multiple
+     * of 480 thus after each time it hands over PCM there will remain and PCM buffer residue equal
+     * to _procNodeSampleRate / 480 which will be added to the next sample buffer and so on.
+     *
+     * @param {Float32Array} inData - The PCM handed over by the processing node.
+     * @returns {void}
+     * @fires VAD_SCORE_PUBLISHED
+     */
+    _processPCM(inData: Float32Array): void {
         // Prepend the residue PCM buffer from the previous process callback.
-        const inData = audioEvent.inputBuffer.getChannelData(0);
         const completeInData = [ ...this._bufferResidue, ...inData ];
         const sampleTimestamp = Date.now();
 
@@ -178,7 +281,11 @@ export default class TrackVADEmitter extends EventEmitter {
      * @returns {void}
      */
     _connectAudioGraph(): void {
-        this._audioProcessingNode.onaudioprocess = this._onAudioProcess;
+        if ('port' in this._audioProcessingNode) {
+            this._audioProcessingNode.port.onmessage = this._onWorkletMessage;
+        } else {
+            this._audioProcessingNode.onaudioprocess = this._onAudioProcess;
+        }
         this._audioSource.connect(this._audioProcessingNode);
         this._audioProcessingNode.connect(this._audioContext.destination);
     }
@@ -189,10 +296,16 @@ export default class TrackVADEmitter extends EventEmitter {
      * @returns {void}
      */
     _disconnectAudioGraph(): void {
-        // Even thought we disconnect the processing node it seems that some callbacks remain queued,
-        // resulting in calls with and uninitialized context.
-        // eslint-disable-next-line  @typescript-eslint/no-empty-function
-        this._audioProcessingNode.onaudioprocess = () => {};
+        if ('port' in this._audioProcessingNode) {
+            // Drop the PCM still on its way, and have the processor drop what it collected for its next buffer.
+            this._audioProcessingNode.port.onmessage = null;
+            this._audioProcessingNode.port.postMessage('reset');
+        } else {
+            // Even thought we disconnect the processing node it seems that some callbacks remain queued,
+            // resulting in calls with and uninitialized context.
+            // eslint-disable-next-line  @typescript-eslint/no-empty-function
+            this._audioProcessingNode.onaudioprocess = () => {};
+        }
         this._audioProcessingNode.disconnect();
         this._audioSource.disconnect();
     }
@@ -205,6 +318,9 @@ export default class TrackVADEmitter extends EventEmitter {
     _cleanupResources(): void {
         this._disconnectAudioGraph();
         this._localTrack.stopStream();
+
+        // The context keeps running, with the processing node in it, until it is closed.
+        this._audioContext.close().catch(error => logger.error('Failed to close the audio context', error));
     }
 
     /**
