@@ -4,7 +4,8 @@
 export enum MediaRecovery {
 
     /**
-     * Restart ICE, and fail the conference with ICE_FAILED once the restarts run out. The default.
+     * Restart ICE, and fail the conference with ICE_FAILED once the restarts run out. They're restored after ICE stays
+     * connected for a minute. The default.
      */
     FULL = 'full',
 
@@ -15,7 +16,8 @@ export enum MediaRecovery {
     NONE = 'none',
 
     /**
-     * Restart ICE, but don't fail the conference once the restarts run out.
+     * Restart ICE, but don't fail the conference once the restarts run out. They aren't restored, so a user who hears
+     * the meeting by phone stops retrying.
      */
     RESTART_ONLY = 'restart-only'
 }

@@ -20,7 +20,7 @@ import { MediaConnectivityStatus } from './service/connectivity/MediaConnectivit
 import { MediaRecovery } from './service/connectivity/MediaRecovery';
 
 describe('JitsiConference', () => {
-    describe('JVB ICE recovery retry limit', () => {
+    describe('JVB media recovery', () => {
         let conference: JitsiConference;
         let session: jasmine.SpyObj<JingleSessionPC>;
         let restart: jasmine.Spy;
@@ -75,15 +75,12 @@ describe('JitsiConference', () => {
                 serviceUrl: 'https://example.test/http-bind'
             });
 
-            conference = connection.initJitsiConference('test', { enableIceRestart: true });
+            conference = connection.initJitsiConference('test', { e2ee: { disabled: true }, enableIceRestart: true });
             spyOn(conference.statistics, 'stopRemoteStats');
             startJvbSession();
             restart = spyOn<any>(conference, '_restartJvbIceWithFallback');
             conferenceFailed = jasmine.createSpy('conference failed');
             conference.on(JitsiConferenceEvents.CONFERENCE_FAILED, conferenceFailed);
-
-            useAllRetries();
-            expect(restart).toHaveBeenCalledTimes(3);
         });
 
         afterEach(async () => {
@@ -94,128 +91,240 @@ describe('JitsiConference', () => {
             }
         });
 
-        it('restores retries after a minute of continuous ICE even when timers are delayed', () => {
-            setIceState('connected');
-            jasmine.clock().tick(30000);
-            setIceState('completed');
+        it('drops a restart that hasn\'t started when recovery is turned off', () => {
+            setIceState('failed');
+            conference.room.eventEmitter.emit(XMPPEvents.CONNECTION_ICE_FAILED, session);
+            conference.setMediaRecovery(MediaRecovery.NONE);
+            jasmine.clock().tick(4000);
 
-            // Advance elapsed time without running timer callbacks before the disconnect.
-            jasmine.clock().mockDate(new Date(Date.now() + 30000));
-            setIceState('disconnected');
-
-            failIce();
-
-            expect(restart).toHaveBeenCalledTimes(4);
-            expect(conferenceFailed).not.toHaveBeenCalled();
+            expect(restart).not.toHaveBeenCalled();
         });
 
-        it('restores retries when Chrome reports a connection failure while ICE is disconnected', () => {
-            setIceState('connected');
-            jasmine.clock().tick(60000);
-
-            failIce('disconnected');
-
-            expect(restart).toHaveBeenCalledTimes(4);
-            expect(conferenceFailed).not.toHaveBeenCalled();
-        });
-
-        it('keeps the retry limit when ICE connectivity is interrupted within the minute', () => {
-            setIceState('connected');
-            jasmine.clock().tick(30000);
-            setIceState('checking');
-            jasmine.clock().tick(10000);
-            setIceState('connected');
-
-            // This reaches 60 s from the first 'connected', but 'checking' broke the connected period.
-            jasmine.clock().tick(20000);
-
-            failIce();
-
-            expect(restart).toHaveBeenCalledTimes(3);
-            expect(conferenceFailed).toHaveBeenCalledOnceWith(JitsiConferenceErrors.ICE_FAILED);
-        });
-
-        it('excludes the gap between JVB sessions from the connected time', () => {
-            replaceJvbSession(59999, 60000);
-            failIce();
-
-            expect(restart).toHaveBeenCalledTimes(3);
-            expect(conferenceFailed).toHaveBeenCalledOnceWith(JitsiConferenceErrors.ICE_FAILED);
-        });
-
-        it('restores retries when a stable JVB session ends without an ICE disconnect event', () => {
-            replaceJvbSession(60000, 0);
-            failIce();
-
-            expect(restart).toHaveBeenCalledTimes(4);
-            expect(conferenceFailed).not.toHaveBeenCalled();
-        });
-
-        it('ignores ICE state changes from P2P and closed JVB sessions', () => {
-            const closedSession = session;
-            const p2pSession = jasmine.createSpyObj<JingleSessionPC>('P2P session',
-                [ 'getIceConnectionState' ], { isP2P: true });
-
-            replaceJvbSession(0, 0);
-            setIceState('connected');
-            jasmine.clock().tick(30000);
-            conference.room.eventEmitter.emit(XMPPEvents.ICE_CONNECTION_STATE_CHANGED, p2pSession, 'disconnected');
-            conference.room.eventEmitter.emit(XMPPEvents.ICE_CONNECTION_STATE_CHANGED, closedSession, 'closed');
-            jasmine.clock().tick(30000);
-
-            failIce();
-
-            expect(restart).toHaveBeenCalledTimes(4);
-            expect(conferenceFailed).not.toHaveBeenCalled();
-        });
-
-        it('restores retries for the next JVB session when the client requests a session restart', async () => {
-            const restartOptions = { requestRestart: true, sendSessionTerminate: true };
-
+        it('cancels a session restart in progress when recovery is turned off', async () => {
             conference.options.config.enableIceRestart = false;
             spyOn(conference.xmpp, 'ping').and.resolveTo();
-            setIceState('connected');
-            jasmine.clock().tick(60000);
-
-            conference._stopJvbSession(restartOptions);
-            expect(conference.jvbJingleSession).toBeNull();
-
-            startJvbSession();
             failIce();
-            await Promise.resolve(); // Let the ping response schedule the ICE recovery timeout.
+            conference.setMediaRecovery(MediaRecovery.NONE);
+            await Promise.resolve(); // Let the ping response arrive.
             jasmine.clock().tick(2000);
 
-            expect(session.terminate).toHaveBeenCalledOnceWith(jasmine.any(Function), jasmine.any(Function),
-                jasmine.objectContaining(restartOptions));
-            expect(conferenceFailed).not.toHaveBeenCalled();
+            expect(session.terminate).not.toHaveBeenCalled();
         });
 
-        it('excludes the gap after a client-initiated JVB stop from the connected time', () => {
-            setIceState('connected');
-            jasmine.clock().tick(59999);
-            conference._stopJvbSession({ requestRestart: true, sendSessionTerminate: true });
-            jasmine.clock().tick(60000);
+        it('doesn\'t fall back to a session restart after recovery is turned off', async () => {
+            const ping = spyOn(conference.xmpp, 'ping').and.resolveTo();
+            let rejectRestart: (error: Error) => void;
+
+            restart.and.callThrough();
+            spyOn(conference, 'restartJvbIce').and.returnValue(new Promise<void>((_resolve, reject) => {
+                rejectRestart = reject;
+            }));
+            failIce();
+            conference.setMediaRecovery(MediaRecovery.NONE);
+            rejectRestart(new Error('rejected'));
+            await Promise.resolve();
+            await Promise.resolve();
+
+            expect(ping).not.toHaveBeenCalled();
+        });
+
+        it('ignores ICE failures of a replaced JVB session', () => {
+            const replacedSession = session;
+
             startJvbSession();
+            conference.room.eventEmitter.emit(XMPPEvents.CONNECTION_ICE_FAILED, replacedSession);
+            jasmine.clock().tick(4000);
 
-            failIce();
-
-            expect(restart).toHaveBeenCalledTimes(3);
-            expect(conferenceFailed).toHaveBeenCalledOnceWith(JitsiConferenceErrors.ICE_FAILED);
+            expect(restart).not.toHaveBeenCalled();
         });
 
-        it('allows only three further retries after restoring the retry budget', () => {
-            setIceState('connected');
-            jasmine.clock().tick(60000);
+        it('still falls back from P2P to the JVB with NONE', () => {
+            const p2pSession = jasmine.createSpyObj<JingleSessionPC>('P2P session', [ 'close' ],
+                { isInitiator: true, isP2P: true });
+            const stopP2PSession = spyOn<any>(conference, '_stopP2PSession');
 
-            useAllRetries();
+            conference.p2pJingleSession = p2pSession;
+            conference.setMediaRecovery(MediaRecovery.NONE);
+            conference.room.eventEmitter.emit(XMPPEvents.CONNECTION_ICE_FAILED, p2pSession);
 
-            expect(restart).toHaveBeenCalledTimes(6);
-            expect(conferenceFailed).not.toHaveBeenCalled();
+            expect(stopP2PSession).toHaveBeenCalled();
+        });
 
-            failIce();
+        describe('once the restarts run out', () => {
+            beforeEach(() => {
+                useAllRetries();
+                expect(restart).toHaveBeenCalledTimes(3);
+            });
 
-            expect(restart).toHaveBeenCalledTimes(6);
-            expect(conferenceFailed).toHaveBeenCalledOnceWith(JitsiConferenceErrors.ICE_FAILED);
+            it('fails the conference when ICE fails again', () => {
+                failIce();
+
+                expect(restart).toHaveBeenCalledTimes(3);
+                expect(conferenceFailed).toHaveBeenCalledOnceWith(JitsiConferenceErrors.ICE_FAILED);
+            });
+
+            it('stays in the conference with NONE', () => {
+                conference.setMediaRecovery(MediaRecovery.NONE);
+                failIce();
+
+                expect(restart).toHaveBeenCalledTimes(3);
+                expect(conferenceFailed).not.toHaveBeenCalled();
+            });
+
+            it('stays in the conference with RESTART_ONLY, without getting the restarts back', () => {
+                conference.setMediaRecovery(MediaRecovery.RESTART_ONLY);
+                setIceState('connected');
+                jasmine.clock().tick(60000);
+
+                failIce();
+
+                expect(restart).toHaveBeenCalledTimes(3);
+                expect(conferenceFailed).not.toHaveBeenCalled();
+            });
+
+            it('restores retries after a minute of continuous ICE even when timers are delayed', () => {
+                setIceState('connected');
+                jasmine.clock().tick(30000);
+                setIceState('completed');
+
+                // Advance elapsed time without running timer callbacks before the disconnect.
+                jasmine.clock().mockDate(new Date(Date.now() + 30000));
+                setIceState('disconnected');
+
+                failIce();
+
+                expect(restart).toHaveBeenCalledTimes(4);
+                expect(conferenceFailed).not.toHaveBeenCalled();
+            });
+
+            it('restores retries when Chrome reports a connection failure while ICE is disconnected', () => {
+                setIceState('connected');
+                jasmine.clock().tick(60000);
+
+                failIce('disconnected');
+
+                expect(restart).toHaveBeenCalledTimes(4);
+                expect(conferenceFailed).not.toHaveBeenCalled();
+            });
+
+            it('keeps the retry limit when ICE connectivity is interrupted within the minute', () => {
+                setIceState('connected');
+                jasmine.clock().tick(30000);
+                setIceState('checking');
+                jasmine.clock().tick(10000);
+                setIceState('connected');
+
+                // This reaches 60 s from the first 'connected', but 'checking' broke the connected period.
+                jasmine.clock().tick(20000);
+
+                failIce();
+
+                expect(restart).toHaveBeenCalledTimes(3);
+                expect(conferenceFailed).toHaveBeenCalledOnceWith(JitsiConferenceErrors.ICE_FAILED);
+            });
+
+            it('excludes the gap between JVB sessions from the connected time', () => {
+                replaceJvbSession(59999, 60000);
+                failIce();
+
+                expect(restart).toHaveBeenCalledTimes(3);
+                expect(conferenceFailed).toHaveBeenCalledOnceWith(JitsiConferenceErrors.ICE_FAILED);
+            });
+
+            it('restores retries when a stable JVB session ends without an ICE disconnect event', () => {
+                replaceJvbSession(60000, 0);
+                failIce();
+
+                expect(restart).toHaveBeenCalledTimes(4);
+                expect(conferenceFailed).not.toHaveBeenCalled();
+            });
+
+            it('ignores ICE state changes from P2P and closed JVB sessions', () => {
+                const closedSession = session;
+                const p2pSession = jasmine.createSpyObj<JingleSessionPC>('P2P session',
+                    [ 'getIceConnectionState' ], { isP2P: true });
+
+                replaceJvbSession(0, 0);
+                setIceState('connected');
+                jasmine.clock().tick(30000);
+                conference.room.eventEmitter.emit(XMPPEvents.ICE_CONNECTION_STATE_CHANGED, p2pSession, 'disconnected');
+                conference.room.eventEmitter.emit(XMPPEvents.ICE_CONNECTION_STATE_CHANGED, closedSession, 'closed');
+                jasmine.clock().tick(30000);
+
+                failIce();
+
+                expect(restart).toHaveBeenCalledTimes(4);
+                expect(conferenceFailed).not.toHaveBeenCalled();
+            });
+
+            it('restores retries for the next JVB session when the client requests a session restart', async () => {
+                const restartOptions = { requestRestart: true, sendSessionTerminate: true };
+
+                conference.options.config.enableIceRestart = false;
+                spyOn(conference.xmpp, 'ping').and.resolveTo();
+                setIceState('connected');
+                jasmine.clock().tick(60000);
+
+                conference._stopJvbSession(restartOptions);
+                expect(conference.jvbJingleSession).toBeNull();
+
+                startJvbSession();
+                failIce();
+                await Promise.resolve(); // Let the ping response schedule the ICE recovery timeout.
+                jasmine.clock().tick(2000);
+
+                expect(session.terminate).toHaveBeenCalledOnceWith(jasmine.any(Function), jasmine.any(Function),
+                    jasmine.objectContaining(restartOptions));
+                expect(conferenceFailed).not.toHaveBeenCalled();
+            });
+
+            it('excludes the gap after a client-initiated JVB stop from the connected time', () => {
+                setIceState('connected');
+                jasmine.clock().tick(59999);
+                conference._stopJvbSession({ requestRestart: true, sendSessionTerminate: true });
+                jasmine.clock().tick(60000);
+                startJvbSession();
+
+                failIce();
+
+                expect(restart).toHaveBeenCalledTimes(3);
+                expect(conferenceFailed).toHaveBeenCalledOnceWith(JitsiConferenceErrors.ICE_FAILED);
+            });
+
+            it('allows only three further retries after restoring the retry budget', () => {
+                setIceState('connected');
+                jasmine.clock().tick(60000);
+
+                useAllRetries();
+
+                expect(restart).toHaveBeenCalledTimes(6);
+                expect(conferenceFailed).not.toHaveBeenCalled();
+
+                failIce();
+
+                expect(restart).toHaveBeenCalledTimes(6);
+                expect(conferenceFailed).toHaveBeenCalledOnceWith(JitsiConferenceErrors.ICE_FAILED);
+            });
+        });
+
+        describe('when Jicofo rejects the session restart', () => {
+            function stopJvbSession(): void {
+                session.terminate.and.callFake((_success, failure) => failure({ msg: 'rejected', reason: 'error' }));
+                conference._stopJvbSession({ requestRestart: true, sendSessionTerminate: true });
+            }
+
+            it('fails the conference', () => {
+                stopJvbSession();
+
+                expect(conferenceFailed).toHaveBeenCalledOnceWith(JitsiConferenceErrors.ICE_FAILED);
+            });
+
+            it('stays in the conference with RESTART_ONLY', () => {
+                conference.setMediaRecovery(MediaRecovery.RESTART_ONLY);
+                stopJvbSession();
+
+                expect(conferenceFailed).not.toHaveBeenCalled();
+            });
         });
     });
 
@@ -1366,132 +1475,6 @@ describe('JitsiConference', () => {
 
                 conference.onRemoteTrackAdded(regular);
                 expect(relayedFrom(regular)).toEqual([ regular, 'abcdef12' ]);
-            });
-        });
-    });
-    describe('media recovery', () => {
-        // Exercised against a minimal stand-in, like the P2P quality fallback specs.
-        const proto = JitsiConference.prototype as any;
-        let conference;
-        let session;
-
-        beforeEach(() => {
-            jasmine.clock().install();
-            spyOn(Statistics, 'sendAnalyticsAndLog');
-            session = { isP2P: false };
-            conference = {
-                _iceRestarts: 0,
-                _mediaRecovery: MediaRecovery.FULL,
-                _restartJvbIceWithFallback: jasmine.createSpy('restart'),
-                eventEmitter: { emit: jasmine.createSpy('emit') },
-                isIceRestartSupported: () => true,
-                jvbJingleSession: session,
-                myUserId: () => 'me',
-                options: { config: {} }
-            };
-        });
-
-        afterEach(() => {
-            jasmine.clock().uninstall();
-        });
-
-        const failIce = (times: number) => {
-            for (let i = 0; i < times; i++) {
-                proto._onIceConnectionFailed.call(conference, session);
-                jasmine.clock().tick(10000);
-            }
-        };
-
-        it('restarts, then fails the conference once the restarts run out', () => {
-            failIce(3);
-
-            expect(conference._restartJvbIceWithFallback).toHaveBeenCalledTimes(3);
-            expect(conference.eventEmitter.emit).not.toHaveBeenCalled();
-
-            failIce(1);
-
-            expect(conference.eventEmitter.emit)
-                .toHaveBeenCalledWith(JitsiConferenceEvents.CONFERENCE_FAILED, JitsiConferenceErrors.ICE_FAILED);
-        });
-
-        it('keeps restarting without failing the conference with RESTART_ONLY', () => {
-            proto.setMediaRecovery.call(conference, MediaRecovery.RESTART_ONLY);
-            failIce(4);
-
-            expect(conference._restartJvbIceWithFallback).toHaveBeenCalledTimes(3);
-            expect(conference.eventEmitter.emit).not.toHaveBeenCalled();
-        });
-
-        it('neither restarts nor fails the conference with NONE', () => {
-            proto.setMediaRecovery.call(conference, MediaRecovery.NONE);
-            failIce(4);
-
-            expect(conference._restartJvbIceWithFallback).not.toHaveBeenCalled();
-            expect(conference.eventEmitter.emit).not.toHaveBeenCalled();
-        });
-
-        it('cancels a pending restart when recovery is turned off', () => {
-            const cancel = jasmine.createSpy('cancel');
-
-            proto._onIceConnectionFailed.call(conference, session);
-            conference._delayedIceFailed = { cancel };
-            proto.setMediaRecovery.call(conference, MediaRecovery.NONE);
-            jasmine.clock().tick(10000);
-
-            expect(conference._restartJvbIceWithFallback).not.toHaveBeenCalled();
-            expect(cancel).toHaveBeenCalled();
-        });
-
-        it('still falls back from p2p to the jvb', () => {
-            const p2pSession = { isP2P: true };
-
-            conference._stopP2PSession = jasmine.createSpy('stopP2P');
-            conference.p2pJingleSession = p2pSession;
-            proto.setMediaRecovery.call(conference, MediaRecovery.NONE);
-            proto._onIceConnectionFailed.call(conference, p2pSession);
-
-            expect(conference._stopP2PSession).toHaveBeenCalled();
-        });
-
-        it('doesn\'t fall back to a session restart after recovery is turned off', async () => {
-            let rejectRestart;
-
-            conference.restartJvbIce = () => new Promise((_, reject) => {
-                rejectRestart = reject;
-            });
-            proto._restartJvbIceWithFallback.call(conference);
-            proto.setMediaRecovery.call(conference, MediaRecovery.NONE);
-            rejectRestart(new Error('rejected'));
-            await Promise.resolve();
-            await Promise.resolve();
-
-            expect(conference._delayedIceFailed).toBeUndefined();
-        });
-
-        describe('when Jicofo rejects the session restart', () => {
-            const stopJvbSession = () => {
-                conference._endJvbIceConnectedPeriod = () => undefined;
-                conference.isP2PActive = () => true;
-                conference.jvbJingleSession = {
-                    peerconnection: {},
-                    terminate: (_success, failure) => failure({ msg: 'rejected', reason: 'error' })
-                };
-                conference.statistics = { stopRemoteStats: () => undefined };
-                proto._stopJvbSession.call(conference, { requestRestart: true, sendSessionTerminate: true });
-            };
-
-            it('fails the conference', () => {
-                stopJvbSession();
-
-                expect(conference.eventEmitter.emit)
-                    .toHaveBeenCalledWith(JitsiConferenceEvents.CONFERENCE_FAILED, JitsiConferenceErrors.ICE_FAILED);
-            });
-
-            it('stays in the conference with RESTART_ONLY', () => {
-                proto.setMediaRecovery.call(conference, MediaRecovery.RESTART_ONLY);
-                stopJvbSession();
-
-                expect(conference.eventEmitter.emit).not.toHaveBeenCalled();
             });
         });
     });
