@@ -22,6 +22,16 @@ export function parseSecondarySSRC(group: { ssrcs: string; }): number {
 }
 
 /**
+ * Tells whether the given SSRC is a member of the SSRC group.
+ * @param {object} group the SSRC group object as defined by the 'sdp-transform'
+ * @param {number|string} ssrc the SSRC to look for
+ * @return {boolean} true if one of the group's SSRCs equals the given SSRC
+ */
+export function groupHasSSRC(group: { ssrcs: string; }, ssrc: number | string): boolean {
+    return group.ssrcs.split(' ').includes(`${ssrc}`);
+}
+
+/**
  * Tells how many distinct SSRCs are contained in given media line.
  * @param {Object} MediaDescription the media line object as defined by 'sdp-transform' lib
  * @return {number}
@@ -322,9 +332,7 @@ export class MLineWrap {
         }
 
         this._mLine.ssrcGroups = this._mLine.ssrcGroups
-            // .filter(groupInfo => groupInfo.ssrcs.indexOf(`${ssrc}`) === -1);
-            // fixed the group deletion bug in the ssrcs strings
-            .filter(groupInfo => !groupInfo.ssrcs.split(/\s+/).includes(`${ssrc}`));
+            .filter(groupInfo => !groupHasSSRC(groupInfo, ssrc));
     }
 
     /**

@@ -13,6 +13,7 @@ import browser from '../browser';
 import { exists, findAll, findFirst, getAttribute, getText } from '../util/XMLUtils';
 
 import SDPUtil from './SDPUtil';
+import { groupHasSSRC } from './SdpTransformUtil';
 import { IMediaInfo } from './constants';
 
 
@@ -112,8 +113,13 @@ export default class SDP {
     private _removeLinesWithPrefix(mediaSection: string, prefix: string): string {
         return mediaSection
             .split('\r\n')
-            .filter(line => line !== prefix && !line.startsWith(`${prefix} `))
+            .filter(line => !this._isLineWithPrefix(line, prefix))
             .join('\r\n');
+    }
+
+    /** Matches the whole SDP line token, so a=ssrc:123 does not match a=ssrc:1234. */
+    private _isLineWithPrefix(line: string, prefix: string): boolean {
+        return line === prefix || line.startsWith(`${prefix} `);
     }
 
     /**
@@ -139,7 +145,8 @@ export default class SDP {
                     idx = this.media.length - 1;
                 }
             } else {
-                idx = this.media.findIndex(mLine => mLine.includes(`a=ssrc:${ssrcList[0]}`));
+                idx = this.media.findIndex(
+                    mLine => mLine.split('\r\n').some(line => this._isLineWithPrefix(line, `a=ssrc:${ssrcList[0]}`)));
 
                 if (idx === -1) {
                     continue; // eslint-disable-line no-continue
@@ -317,7 +324,7 @@ export default class SDP {
 
                 // Add the sources and the related FID source group to the new m-line.
                 const ssrcId = ssrc.id.toString();
-                const group = mLine.ssrcGroups?.find(g => g.ssrcs.includes(ssrcId));
+                const group = mLine.ssrcGroups?.find(g => groupHasSSRC(g, ssrcId));
 
                 if (group) {
                     if (ssrc.attribute === 'msid') {
