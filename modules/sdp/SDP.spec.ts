@@ -101,6 +101,46 @@ describe('SDP', () => {
 
             expect(videoSources.length).toBe(2);
         });
+        it('takes each payload type\'s rtpmap, fmtp and rtcp-fb lines, not ones it prefixes', () => {
+            const sdp = new SDP(testSdp
+                .replace('m=audio 9 UDP/TLS/RTP/SAVPF 111 126', 'm=audio 9 UDP/TLS/RTP/SAVPF 96 9')
+                .replace([
+                    'a=rtpmap:111 opus/48000/2\r\n',
+                    'a=rtpmap:126 telephone-event/8000\r\n',
+                    'a=fmtp:126 0-15\r\n',
+                    'a=fmtp:111 minptime=10;useinbandfec=1\r\n'
+                ].join(''), [
+                    'a=rtpmap:96 opus/48000/2\r\n',
+                    'a=rtpmap:9 G722/8000\r\n',
+                    'a=fmtp:96 minptime=10;useinbandfec=1\r\n',
+                    'a=rtcp-fb:96 transport-cc\r\n'
+                ].join('')));
+            const accept = $iq({
+                to: 'peerjid',
+                type: 'set'
+            })
+                .c('jingle', {
+                    xmlns: 'urn:xmpp:jingle:1',
+                    action: 'session-accept',
+                    initiator: false,
+                    responder: true,
+                    sid: 'temp-sid'
+                });
+
+            sdp.toJingle(accept, 'responder');
+
+            const { nodeTree } = accept;
+            const g722 = nodeTree.querySelector('description[media=\'audio\']>payload-type[id=\'9\']');
+
+            const opus = nodeTree.querySelector('description[media=\'audio\']>payload-type[id=\'96\']');
+
+            expect(g722.getAttribute('name')).toBe('G722');
+            expect(g722.querySelectorAll('parameter, rtcp-fb').length).toBe(0);
+            expect(opus.getAttribute('name')).toBe('opus');
+            expect(opus.querySelector('parameter[name=\'minptime\']')).not.toBeNull();
+            expect(opus.querySelector('rtcp-fb[type=\'transport-cc\']')).not.toBeNull();
+        });
+
         it('put source names as source element attributes', () => {
             FeatureFlags.init({ });
 

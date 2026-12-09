@@ -3,6 +3,8 @@ import transform, { type MediaDescription } from 'sdp-transform';
 import { MediaDirection } from '../../service/RTC/MediaDirection';
 import { SSRC_GROUP_SEMANTICS } from '../../service/RTC/StandardVideoQualitySettings';
 
+import SDPUtil from './SDPUtil';
+
 /**
  * Parses the primary SSRC of given SSRC group.
  * @param {object} group the SSRC group object as defined by the 'sdp-transform'
@@ -19,16 +21,6 @@ export function parsePrimarySSRC(group: { ssrcs: string; }): number {
  */
 export function parseSecondarySSRC(group: { ssrcs: string; }): number {
     return parseInt(group.ssrcs.split(' ')[1], 10);
-}
-
-/**
- * Tells whether the given SSRC is a member of the SSRC group.
- * @param {object} group the SSRC group object as defined by the 'sdp-transform'
- * @param {number|string} ssrc the SSRC to look for
- * @return {boolean} true if one of the group's SSRCs equals the given SSRC
- */
-export function groupHasSSRC(group: { ssrcs: string; }, ssrc: number | string): boolean {
-    return group.ssrcs.split(' ').includes(`${ssrc}`);
 }
 
 /**
@@ -332,7 +324,7 @@ export class MLineWrap {
         }
 
         this._mLine.ssrcGroups = this._mLine.ssrcGroups
-            .filter(groupInfo => !groupHasSSRC(groupInfo, ssrc));
+            .filter(groupInfo => !SDPUtil.hasToken(groupInfo.ssrcs, ssrc));
     }
 
     /**

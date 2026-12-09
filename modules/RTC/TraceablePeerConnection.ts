@@ -1699,8 +1699,8 @@ export default class TraceablePeerConnection {
         if (transceiver?.mid) {
             const mid = transceiver.mid;
 
-            // Whole-line match: bridge-assigned mids need not be in order, so a=mid:1 must not match a=mid:10.
-            mediaLine = remoteSDP.media.find(mls => mls.split('\r\n').includes(`a=mid:${mid}`));
+            // Bridge-assigned mids need not be in order, so a=mid:1 must not match an earlier a=mid:10.
+            mediaLine = remoteSDP.media.find(mls => SDPUtil.findLineByToken(mls, `a=mid:${mid}`));
         } else {
             mediaLine = remoteSDP.media.find(mls => {
                 // @ts-ignore
@@ -1720,7 +1720,7 @@ export default class TraceablePeerConnection {
         // @ts-ignore
         let ssrcLines = SDPUtil.findLines(mediaLine, 'a=ssrc:');
 
-        ssrcLines = ssrcLines.filter(line => line.indexOf(`msid:${streamId}`) !== -1);
+        ssrcLines = ssrcLines.filter(line => SDPUtil.hasToken(line, `msid:${streamId}`));
         if (!ssrcLines.length) {
             logger.error(`No SSRC lines found in remote SDP for remote stream[msid=${streamId},type=${mediaType}]`
                     + 'track creation failed!');

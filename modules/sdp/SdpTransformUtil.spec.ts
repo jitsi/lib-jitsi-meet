@@ -1,19 +1,8 @@
 import { type MediaDescription } from 'sdp-transform';
 
-import { MLineWrap, groupHasSSRC } from './SdpTransformUtil';
+import { MLineWrap } from './SdpTransformUtil';
 
 describe('SdpTransformUtil', () => {
-    describe('groupHasSSRC', () => {
-        it('matches only whole SSRCs', () => {
-            const group = { ssrcs: '12001 22001' };
-
-            expect(groupHasSSRC(group, 12001)).toBe(true);
-            expect(groupHasSSRC(group, '22001')).toBe(true);
-            expect(groupHasSSRC(group, 200)).toBe(false);
-            expect(groupHasSSRC(group, '1200')).toBe(false);
-        });
-    });
-
     describe('MLineWrap.removeGroupsWithSSRC', () => {
         const createMLine = () => new MLineWrap({
             ssrcGroups: [
