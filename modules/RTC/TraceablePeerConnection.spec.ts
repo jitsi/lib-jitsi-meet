@@ -215,7 +215,8 @@ describe('TraceablePeerConnection', () => {
                     getTrackSourceName: () => 'endpoint-1-v0',
                     isSyntheticSource: () => false
                 },
-                isP2P: true,
+                // The bridge connection, where mids come from the bridge and need not be in order.
+                isP2P: false,
                 remoteDescription: {
                     sdp: [
                         'v=0\r\n',

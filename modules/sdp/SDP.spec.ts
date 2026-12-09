@@ -135,7 +135,8 @@ describe('SDP', () => {
             const opus = nodeTree.querySelector('description[media=\'audio\']>payload-type[id=\'96\']');
 
             expect(g722.getAttribute('name')).toBe('G722');
-            expect(g722.querySelectorAll('parameter, rtcp-fb').length).toBe(0);
+            expect(g722.querySelectorAll('parameter').length).toBe(0);
+            expect(g722.querySelectorAll('rtcp-fb').length).toBe(0);
             expect(opus.getAttribute('name')).toBe('opus');
             expect(opus.querySelector('parameter[name=\'minptime\']')).not.toBeNull();
             expect(opus.querySelector('rtcp-fb[type=\'transport-cc\']')).not.toBeNull();
