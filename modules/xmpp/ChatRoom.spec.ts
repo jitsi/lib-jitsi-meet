@@ -2060,4 +2060,74 @@ describe('ChatRoom', () => {
                 null); // replyToId
         });
     });
+
+    describe('onMessage - body namespace', () => {
+        const ROOM_JID = 'someroom@muc.example.com';
+        const OCCUPANT_JID = `${ROOM_JID}/occupant1`;
+        let room: ChatRoom;
+        let emitterSpy: jasmine.Spy;
+
+        const groupchat = (children: string) => new DOMParser().parseFromString(''
+            + `<message to="user@example.com/res" from="${OCCUPANT_JID}" type="groupchat" id="m1" `
+                + 'xmlns="jabber:client">'
+                + children
+            + '</message>', 'text/xml').documentElement;
+
+        const REPLACE = '<replace xmlns="urn:xmpp:message-correct:0" id="m0"/>';
+
+        const emittedEvents = () => emitterSpy.calls.allArgs().map(args => args[0]);
+
+        beforeEach(() => {
+            const xmpp = {
+                moderator: new Moderator({
+                    options: {}
+                } as any),
+                options: { hosts: {} },
+                addListener: () => {}, // eslint-disable-line no-empty-function
+                tryParseJSONAndVerify: XMPP.prototype.tryParseJSONAndVerify
+            };
+
+            room = new ChatRoom(
+                {} as XmppConnection /* connection */,
+                ROOM_JID,
+                'password',
+                xmpp as any,
+                {} /* options */);
+            room.myroomjid = `${ROOM_JID}/abc123`;
+            emitterSpy = spyOn(room.eventEmitter, 'emit');
+        });
+
+        it('reads the text of a <body> in the message namespace', () => {
+            room.onMessage(groupchat('<body>hello</body>'), OCCUPANT_JID);
+
+            expect(emitterSpy).toHaveBeenCalledWith(XMPPEvents.MESSAGE_RECEIVED,
+                OCCUPANT_JID, 'hello', room.myroomjid, null, undefined, false, 'm1', undefined, null);
+        });
+
+        it('does not read a <body> in another namespace as the text of the message', () => {
+            room.onMessage(groupchat('<body xmlns="urn:example:other">other</body>'), OCCUPANT_JID);
+
+            expect(emittedEvents()).not.toContain(XMPPEvents.MESSAGE_RECEIVED);
+        });
+
+        it('reads the <body> in the message namespace next to one in another namespace', () => {
+            room.onMessage(groupchat('<body xmlns="urn:example:other">other</body><body>hello</body>'), OCCUPANT_JID);
+
+            expect(emitterSpy).toHaveBeenCalledWith(XMPPEvents.MESSAGE_RECEIVED,
+                OCCUPANT_JID, 'hello', room.myroomjid, null, undefined, false, 'm1', undefined, null);
+        });
+
+        it('reads the corrected text from a <body> in the message namespace', () => {
+            room.onMessage(groupchat(`<body>fixed</body>${REPLACE}`), OCCUPANT_JID);
+
+            expect(emitterSpy).toHaveBeenCalledWith(XMPPEvents.MESSAGE_CORRECTED,
+                OCCUPANT_JID, 'm0', 'fixed', null);
+        });
+
+        it('does not read a <body> in another namespace as the corrected text', () => {
+            room.onMessage(groupchat(`<body xmlns="urn:example:other">other</body>${REPLACE}`), OCCUPANT_JID);
+
+            expect(emittedEvents()).not.toContain(XMPPEvents.MESSAGE_CORRECTED);
+        });
+    });
 });

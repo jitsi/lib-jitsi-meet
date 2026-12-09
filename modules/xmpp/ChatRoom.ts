@@ -1665,7 +1665,8 @@ export default class ChatRoom extends Listenable {
             return true;
         }
 
-        const bodyEl = findFirst(msg, ':scope>body');
+        // Only a <body> in the namespace of the message is its text, as for the room.
+        const bodyEl = getChildElementNS(msg, 'body');
         const txt = bodyEl ? getText(bodyEl) : '';
 
         // A mediated invite is relayed by the room for the user who sent it. It is handled as an invite only,
@@ -1802,7 +1803,7 @@ export default class ChatRoom extends Listenable {
 
         if (replaceEl) {
             const correctedMessageId = getAttribute(replaceEl, 'id');
-            const newText = getText(findFirst(msg, ':scope>body'));
+            const newText = getText(bodyEl);
 
             if (!correctedMessageId || !newText) {
                 logger.warn('MESSAGE_CORRECTED: missing corrected message id or body');
