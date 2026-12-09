@@ -285,6 +285,19 @@ const SDPUtil = {
     },
 
     /**
+     * Finds the first line in the SDP whose first token equals the given token, unlike {@link findLine}, which
+     * matches any prefix (a=rtpmap:9 also matches a=rtpmap:96).
+     *
+     * @param {string} haystack - The SDP string to search.
+     * @param {string} token - The line's first token, e.g. {@code a=ssrc:12345} or {@code a=mid:1}.
+     * @param {string} sessionpart - The session part to search when the haystack has no match.
+     * @returns {Optional<string>} - The found line or undefined if not found.
+     */
+    findLineByToken(haystack: string, token: string, sessionpart?: string): Optional<string> {
+        return SDPUtil.findLinesByToken(haystack, token, sessionpart)[0];
+    },
+
+    /**
      * Finds all lines in the SDP that start with the given search pattern.
      *
      * @param {string} haystack - The SDP string to search.
@@ -314,6 +327,21 @@ const SDPUtil = {
         }
 
         return needles;
+    },
+
+    /**
+     * Finds all lines in the SDP whose first token equals the given token. See {@link findLineByToken}.
+     *
+     * @param {string} haystack - The SDP string to search.
+     * @param {string} token - The line's first token, e.g. {@code a=rtcp-fb:96}.
+     * @param {string} sessionpart - The session part to search when the haystack has no match.
+     * @returns {string[]} - An array of found lines.
+     */
+    findLinesByToken(haystack: string, token: string, sessionpart?: string): string[] {
+        const match = (text: string) => text.split('\r\n').filter(line => SDPUtil.isLineForToken(line, token));
+        const lines = match(haystack);
+
+        return lines.length || !sessionpart ? lines : match(sessionpart);
     },
 
     /**
@@ -360,6 +388,17 @@ const SDPUtil = {
     },
 
     /**
+     * Tells whether a space-separated list, such as an SSRC group's ssrcs or an SDP line, contains the token whole.
+     *
+     * @param {string} text - The space-separated list.
+     * @param {number|string} token - The token to look for.
+     * @returns {boolean} - True if one of the list's tokens equals the given token.
+     */
+    hasToken(text: string, token: number | string): boolean {
+        return text.split(' ').includes(`${token}`);
+    },
+
+    /**
      * Gets the ICE parameters from the media description and session description.
      *
      * @param {string} mediadesc - The media description string.
@@ -383,6 +422,17 @@ const SDPUtil = {
         }
 
         return data;
+    },
+
+    /**
+     * Tells whether the line's first token equals the given token, so a=ssrc:123 does not match a=ssrc:1234.
+     *
+     * @param {string} line - The SDP line.
+     * @param {string} token - The token, e.g. {@code a=ssrc:12345}.
+     * @returns {boolean} - True if the line is the token or starts with the token followed by a space.
+     */
+    isLineForToken(line: string, token: string): boolean {
+        return line === token || line.startsWith(`${token} `);
     },
 
     /**

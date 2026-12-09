@@ -189,6 +189,72 @@ describe('TraceablePeerConnection', () => {
         });
     });
 
+    describe('_remoteTrackAdded source lookup', () => {
+        const videoMLine = (mid: string, ssrcLines: string[]) => [
+            'm=video 9 UDP/TLS/RTP/SAVPF 100\r\n',
+            'c=IN IP4 0.0.0.0\r\n',
+            'a=rtpmap:100 VP8/90000\r\n',
+            `a=mid:${mid}\r\n`,
+            'a=sendonly\r\n',
+            ...ssrcLines.map(line => `${line}\r\n`)
+        ].join('');
+
+        /**
+         * Builds the minimal `this` context {@link TraceablePeerConnection._remoteTrackAdded} touches.
+         *
+         * @param {string[]} mLines - The remote SDP's media sections.
+         * @returns {object}
+         */
+        function context(mLines: string[]): any {
+            return {
+                _createRemoteTrack: jasmine.createSpy('_createRemoteTrack'),
+                _remoteSsrcMap: new Map(),
+                _signalingLayer: {
+                    getPeerMediaInfo: () => undefined,
+                    getSSRCOwner: () => 'endpoint-1',
+                    getTrackSourceName: () => 'endpoint-1-v0',
+                    isSyntheticSource: () => false
+                },
+                // The bridge connection, where mids come from the bridge and need not be in order.
+                isP2P: false,
+                remoteDescription: {
+                    sdp: [
+                        'v=0\r\n',
+                        'o=- 123 2 IN IP4 127.0.0.1\r\n',
+                        's=-\r\n',
+                        't=0 0\r\n',
+                        ...mLines
+                    ].join('')
+                }
+            };
+        }
+
+        const remoteTrackAdded = (TraceablePeerConnection.prototype as any)._remoteTrackAdded;
+
+        it('picks the m-line whose mid equals the transceiver mid, not one it prefixes', () => {
+            const ctx = context([
+                videoMLine('10', [ 'a=ssrc:1010 msid:stream-1 track-1' ]),
+                videoMLine('1', [ 'a=ssrc:1001 msid:stream-1 track-1' ])
+            ]);
+
+            remoteTrackAdded.call(ctx, { id: 'stream-1' }, { kind: MediaType.VIDEO }, { mid: '1' });
+
+            expect(ctx._createRemoteTrack).toHaveBeenCalledWith(
+                'endpoint-1', 'endpoint-1-v0', jasmine.objectContaining({ ssrc: 1001 }));
+        });
+
+        it('picks the ssrc whose msid stream id equals the stream id, not one it prefixes', () => {
+            const ctx = context([
+                videoMLine('0', [ 'a=ssrc:1010 msid:x-video-10 track-10', 'a=ssrc:1001 msid:x-video-1 track-1' ])
+            ]);
+
+            remoteTrackAdded.call(ctx, { id: 'x-video-1' }, { kind: MediaType.VIDEO }, { mid: '0' });
+
+            expect(ctx._createRemoteTrack).toHaveBeenCalledWith(
+                'endpoint-1', 'endpoint-1-v0', jasmine.objectContaining({ ssrc: 1001 }));
+        });
+    });
+
     describe('replaceTrack', () => {
         const replaceTrack = TraceablePeerConnection.prototype.replaceTrack;
 

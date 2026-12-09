@@ -3,6 +3,8 @@ import transform, { type MediaDescription } from 'sdp-transform';
 import { MediaDirection } from '../../service/RTC/MediaDirection';
 import { SSRC_GROUP_SEMANTICS } from '../../service/RTC/StandardVideoQualitySettings';
 
+import SDPUtil from './SDPUtil';
+
 /**
  * Parses the primary SSRC of given SSRC group.
  * @param {object} group the SSRC group object as defined by the 'sdp-transform'
@@ -322,9 +324,7 @@ export class MLineWrap {
         }
 
         this._mLine.ssrcGroups = this._mLine.ssrcGroups
-            // .filter(groupInfo => groupInfo.ssrcs.indexOf(`${ssrc}`) === -1);
-            // fixed the group deletion bug in the ssrcs strings
-            .filter(groupInfo => !groupInfo.ssrcs.split(/\s+/).includes(`${ssrc}`));
+            .filter(groupInfo => !SDPUtil.hasToken(groupInfo.ssrcs, ssrc));
     }
 
     /**

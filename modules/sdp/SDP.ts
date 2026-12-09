@@ -101,18 +101,18 @@ export default class SDP {
 
     /**
      * Removes every line of the given media section whose token (the text up to the first space) equals the provided
-     * prefix. Used to drop the {@code a=ssrc:} / {@code a=ssrc-group:} lines for a source that is being removed. The
-     * prefix is matched with a plain string comparison rather than a constructed RegExp so that a value carried in the
+     * token. Used to drop the {@code a=ssrc:} / {@code a=ssrc-group:} lines for a source that is being removed. The
+     * token is matched with a plain string comparison rather than a constructed RegExp so that a value carried in the
      * signaling can never be interpreted as a pattern.
      *
      * @param {string} mediaSection - The media section (m-line block) to filter.
-     * @param {string} prefix - The full line token to remove, e.g. {@code a=ssrc:12345} or {@code a=ssrc-group:FID}.
+     * @param {string} token - The full line token to remove, e.g. {@code a=ssrc:12345} or {@code a=ssrc-group:FID}.
      * @returns {string} The media section with the matching lines removed.
      */
-    private _removeLinesWithPrefix(mediaSection: string, prefix: string): string {
+    private _removeLinesForToken(mediaSection: string, token: string): string {
         return mediaSection
             .split('\r\n')
-            .filter(line => line !== prefix && !line.startsWith(`${prefix} `))
+            .filter(line => !SDPUtil.isLineForToken(line, token))
             .join('\r\n');
     }
 
@@ -139,7 +139,7 @@ export default class SDP {
                     idx = this.media.length - 1;
                 }
             } else {
-                idx = this.media.findIndex(mLine => mLine.includes(`a=ssrc:${ssrcList[0]}`));
+                idx = this.media.findIndex(mLine => SDPUtil.findLineByToken(mLine, `a=ssrc:${ssrcList[0]}`));
 
                 if (idx === -1) {
                     continue; // eslint-disable-line no-continue
@@ -164,10 +164,10 @@ export default class SDP {
                     .filter(line => !line.startsWith('a=msid:'))
                     .join('\r\n');
                 ssrcList.forEach(ssrc => {
-                    this.media[idx] = this._removeLinesWithPrefix(this.media[idx], `a=ssrc:${ssrc}`);
+                    this.media[idx] = this._removeLinesForToken(this.media[idx], `a=ssrc:${ssrc}`);
                 });
                 groups?.forEach(group => {
-                    this.media[idx] = this._removeLinesWithPrefix(this.media[idx], `a=ssrc-group:${group.semantics}`);
+                    this.media[idx] = this._removeLinesForToken(this.media[idx], `a=ssrc-group:${group.semantics}`);
                 });
 
                 if (!this.isP2P) {
@@ -317,7 +317,7 @@ export default class SDP {
 
                 // Add the sources and the related FID source group to the new m-line.
                 const ssrcId = ssrc.id.toString();
-                const group = mLine.ssrcGroups?.find(g => g.ssrcs.includes(ssrcId));
+                const group = mLine.ssrcGroups?.find(g => SDPUtil.hasToken(g.ssrcs, ssrcId));
 
                 if (group) {
                     if (ssrc.attribute === 'msid') {
@@ -684,7 +684,7 @@ export default class SDP {
      * @param {string} payloadtype - payload type for the codec.
      */
     public rtcpFbToJingle(mediaIndex: number, elem: any, payloadtype: string): void {
-        const lines = SDPUtil.findLines(this.media[mediaIndex], `a=rtcp-fb:${payloadtype}`);
+        const lines = SDPUtil.findLinesByToken(this.media[mediaIndex], `a=rtcp-fb:${payloadtype}`);
 
         lines.forEach((line: string) => {
             const feedback = SDPUtil.parseRTCPFB(line);
@@ -839,12 +839,12 @@ export default class SDP {
                 });
 
                 mline.fmt.forEach((format: string) => {
-                    const rtpmap = SDPUtil.findLine(mediaItem, `a=rtpmap:${format}`, '');
+                    const rtpmap = SDPUtil.findLineByToken(mediaItem, `a=rtpmap:${format}`, '');
 
                     if (typeof rtpmap === 'string') {
                         elem.c('payload-type', SDPUtil.parseRTPMap(rtpmap));
 
-                        const afmtpline = SDPUtil.findLine(mediaItem, `a=fmtp:${format}`, '');
+                        const afmtpline = SDPUtil.findLineByToken(mediaItem, `a=fmtp:${format}`, '');
 
                         if (afmtpline && typeof afmtpline === 'string') {
                             const fmtpParameters = SDPUtil.parseFmtp(afmtpline);

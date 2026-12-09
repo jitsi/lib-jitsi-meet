@@ -9,6 +9,44 @@ describe('SDPUtil', () => {
         expect(parsed).toEqual('3jlcc1b3j1rqt6');
     });
 
+    describe('exact token matching', () => {
+        const mediaSection = [
+            'm=audio 9 UDP/TLS/RTP/SAVPF 96 9',
+            'a=rtpmap:96 opus/48000/2',
+            'a=rtpmap:9 G722/8000',
+            'a=rtcp-fb:96 transport-cc',
+            'a=mid:10',
+            'a=mid:1'
+        ].join('\r\n');
+
+        it('hasToken matches only whole tokens', () => {
+            expect(SDPUtil.hasToken('12001 22001', 12001)).toBe(true);
+            expect(SDPUtil.hasToken('12001 22001', '22001')).toBe(true);
+            expect(SDPUtil.hasToken('12001 22001', 200)).toBe(false);
+            expect(SDPUtil.hasToken('12001 22001', '1200')).toBe(false);
+            expect(SDPUtil.hasToken('a=ssrc:1 msid:x-video-10 t', 'msid:x-video-1')).toBe(false);
+        });
+
+        it('isLineForToken matches the first token only', () => {
+            expect(SDPUtil.isLineForToken('a=mid:1', 'a=mid:1')).toBe(true);
+            expect(SDPUtil.isLineForToken('a=ssrc:123 cname:x', 'a=ssrc:123')).toBe(true);
+            expect(SDPUtil.isLineForToken('a=ssrc:1234 cname:x', 'a=ssrc:123')).toBe(false);
+            expect(SDPUtil.isLineForToken('a=mid:10', 'a=mid:1')).toBe(false);
+        });
+
+        it('findLineByToken skips lines the token only prefixes', () => {
+            expect(SDPUtil.findLineByToken(mediaSection, 'a=rtpmap:9')).toBe('a=rtpmap:9 G722/8000');
+            expect(SDPUtil.findLineByToken(mediaSection, 'a=mid:1')).toBe('a=mid:1');
+            expect(SDPUtil.findLineByToken(mediaSection, 'a=fmtp:9')).toBeUndefined();
+        });
+
+        it('findLinesByToken skips lines the token only prefixes and falls back to the session part', () => {
+            expect(SDPUtil.findLinesByToken(mediaSection, 'a=rtcp-fb:9')).toEqual([]);
+            expect(SDPUtil.findLinesByToken(mediaSection, 'a=rtcp-fb:96')).toEqual([ 'a=rtcp-fb:96 transport-cc' ]);
+            expect(SDPUtil.findLinesByToken(mediaSection, 'a=ice-lite', 'v=0\r\na=ice-lite')).toEqual([ 'a=ice-lite' ]);
+        });
+    });
+
     describe('preferCodec for video codec', () => {
         it('should move a preferred video codec to the front', () => {
             const sdp = SampleSdpStrings.multiCodecVideoSdp;
