@@ -1699,8 +1699,8 @@ export default class TraceablePeerConnection {
         if (transceiver?.mid) {
             const mid = transceiver.mid;
 
-            // @ts-ignore
-            mediaLine = remoteSDP.media.find(mls => SDPUtil.findLine(mls, `a=mid:${mid}`));
+            // Whole-line match: bridge-assigned mids need not be in order, so a=mid:1 must not match a=mid:10.
+            mediaLine = remoteSDP.media.find(mls => mls.split('\r\n').includes(`a=mid:${mid}`));
         } else {
             mediaLine = remoteSDP.media.find(mls => {
                 // @ts-ignore
