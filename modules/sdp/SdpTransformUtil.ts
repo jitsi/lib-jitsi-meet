@@ -322,7 +322,9 @@ export class MLineWrap {
         }
 
         this._mLine.ssrcGroups = this._mLine.ssrcGroups
-            .filter(groupInfo => groupInfo.ssrcs.indexOf(`${ssrc}`) === -1);
+            // .filter(groupInfo => groupInfo.ssrcs.indexOf(`${ssrc}`) === -1);
+            // fixed the group deletion bug in the ssrcs strings
+            .filter(groupInfo => !groupInfo.ssrcs.split(/\s+/).includes(`${ssrc}`));
     }
 
     /**
