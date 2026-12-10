@@ -1,6 +1,22 @@
+import BrowserCapabilities from './BrowserCapabilities';
 import browser from './index';
 
 describe('BrowserCapabilities', () => {
+    describe('supportsVideoMuteOnConnInterrupted', () => {
+        const build = (name: string, version: string, engineVersion: string) =>
+            new BrowserCapabilities({ engine: 'Blink', engineVersion, name, version });
+
+        it('uses the Chromium version on Electron', () => {
+            expect(build('Electron', '42.11.18', '148.0.7778.97').supportsVideoMuteOnConnInterrupted()).toBe(false);
+            expect(build('Electron', '39.2.0', '142.0.7444.59').supportsVideoMuteOnConnInterrupted()).toBe(true);
+        });
+
+        it('is enabled on Chrome below 144 only', () => {
+            expect(build('Chrome', '143.0.7499.40', '143.0.7499.40').supportsVideoMuteOnConnInterrupted()).toBe(true);
+            expect(build('Chrome', '144.0.7559.59', '144.0.7559.59').supportsVideoMuteOnConnInterrupted()).toBe(false);
+        });
+    });
+
     it('isMacOS accepts the names of macOS of ua-parser-js 1 and 2', () => {
         const getOS = spyOn(browser, 'getOS');
 

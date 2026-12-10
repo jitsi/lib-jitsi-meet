@@ -180,10 +180,12 @@ export default class BrowserCapabilities extends BrowserDetection {
      * Chrome M144+ regression: mute/unmute events no longer fire for video tracks
      * when frames stop flowing. See: https://issues.chromium.org/issues/489023910
      *
+     * Uses the engine version since Electron and other Chromium browsers report their own.
+     *
      * @returns {boolean} 'true' if the event is supported or 'false' otherwise.
      */
     supportsVideoMuteOnConnInterrupted(): boolean {
-        return (this.isChromiumBased() && this.isVersionLessThan(144))
+        return (this.isChromiumBased() && this.isEngineVersionLessThan(144))
             || this.isReactNative();
     }
 
