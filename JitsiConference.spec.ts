@@ -1503,4 +1503,90 @@ describe('JitsiConference', () => {
             });
         });
     });
+
+    describe('_doReplaceTrack', () => {
+        const session = (replaceTrack = () => Promise.resolve()) => ({
+            replaceTrack: jasmine.createSpy('replaceTrack').and.callFake(replaceTrack)
+        });
+        const doReplaceTrack = (conference, oldTrack, newTrack) => {
+            Object.setPrototypeOf(conference, JitsiConference.prototype);
+
+            return conference._doReplaceTrack(oldTrack, newTrack);
+        };
+
+        it('adds the track to a session created while another one was replacing it', async () => {
+            let finish;
+            const p2p = session(() => new Promise<void>(resolve => {
+                finish = resolve;
+            }));
+            const conference: any = { jvbJingleSession: null, p2pJingleSession: p2p };
+            const track = {};
+            const done = doReplaceTrack(conference, null, track);
+            const jvb = session();
+
+            conference.jvbJingleSession = jvb;
+            finish();
+            await done;
+
+            expect(jvb.replaceTrack.calls.allArgs()).toEqual([ [ null, track ] ]);
+            expect(p2p.replaceTrack).toHaveBeenCalledTimes(1);
+        });
+
+        it('also covers a session created while a late one was replacing the track', async () => {
+            const p2p = session();
+            const conference: any = { jvbJingleSession: null, p2pJingleSession: null };
+            const jvb = session(() => Promise.resolve().then(() => {
+                conference.p2pJingleSession = p2p;
+            }));
+            const first = session(() => Promise.resolve().then(() => {
+                conference.jvbJingleSession = jvb;
+            }));
+
+            conference.p2pJingleSession = first;
+            await doReplaceTrack(conference, null, {});
+
+            expect(jvb.replaceTrack).toHaveBeenCalledTimes(1);
+            expect(p2p.replaceTrack).toHaveBeenCalledTimes(1);
+        });
+
+        it('replaces the track once on sessions that already existed', async () => {
+            const jvb = session();
+            const p2p = session();
+
+            await doReplaceTrack({ jvbJingleSession: jvb, p2pJingleSession: p2p }, null, {});
+
+            expect(jvb.replaceTrack).toHaveBeenCalledTimes(1);
+            expect(p2p.replaceTrack).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('addTrack with a second video track', () => {
+        it('adds it to a session created while another one was adding it', async () => {
+            const jvb = { addTracks: jasmine.createSpy('addTracks').and.resolveTo() };
+            const conference: any = Object.assign(Object.create(JitsiConference.prototype), {
+                _sendBridgeVideoTypeMessage: () => {},
+                _setupNewTrack: () => {},
+                _updateRoomPresence: () => {},
+                getActiveMediaSession: () => null,
+                jvbJingleSession: null,
+                myUserId: () => 'user',
+                options: { config: {} },
+                rtc: { getLocalTracks: () => [ { getVideoType: () => 'camera' } ] }
+            });
+            const track = {
+                getType: () => 'video',
+                getVideoType: () => 'desktop',
+                setSourceName: () => {}
+            };
+
+            conference.p2pJingleSession = {
+                addTracks: () => Promise.resolve().then(() => {
+                    conference.jvbJingleSession = jvb;
+                })
+            };
+            await conference.addTrack(track);
+
+            expect(jvb.addTracks.calls.allArgs()).toEqual([ [ [ track ] ] ]);
+        });
+    });
 });
