@@ -527,7 +527,9 @@ export default class JitsiConferenceEventManager {
             // Each update carries the whole metadata, so a missing key means the last agent left.
             conference._setVoiceAgents(metadata.agents);
 
-            if (metadata.services) {
+            // An empty list must not replace the ICE servers from the config (config.p2p.stunServers or the
+            // default), otherwise P2P has no STUN server. Prosody sends an empty list as an object ({}).
+            if (Array.isArray(metadata.services) && metadata.services.length) {
                 chatRoom.xmpp.connection.jingle.onReceiveStunAndTurnCredentials(metadata);
             }
 
