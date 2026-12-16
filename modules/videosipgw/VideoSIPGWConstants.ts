@@ -1,20 +1,10 @@
 export enum VideoSIPGWStatusConstants {
 
     /**
-     * Status that video SIP GW service is available.
+     * The failure reason of a video SIP GW session when there are no free nodes
+     * at the moment to serve it.
      */
-    STATUS_AVAILABLE = 'available',
-
-    /**
-     * Status that video SIP GW service is available but there are no free nodes
-     * at the moment to serve new requests.
-     */
-    STATUS_BUSY = 'busy',
-
-    /**
-     * Status that video SIP GW service is not available.
-     */
-    STATUS_UNDEFINED = 'undefined'
+    STATUS_BUSY = 'busy'
 }
 
 export enum VideoSIPGWStateConstants {
@@ -62,8 +52,6 @@ export enum VideoSIPGWErrorConstants {
 }
 
 // exported for backward compatibility
-export const STATUS_AVAILABLE = VideoSIPGWStatusConstants.STATUS_AVAILABLE;
-export const STATUS_UNDEFINED = VideoSIPGWStatusConstants.STATUS_UNDEFINED;
 export const STATUS_BUSY = VideoSIPGWStatusConstants.STATUS_BUSY;
 
 export const STATE_ON = VideoSIPGWStateConstants.STATE_ON;
