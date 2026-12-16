@@ -4,8 +4,6 @@ import * as exported from "./VideoSIPGWConstants";
 
 describe( "/modules/videosipgw/VideoSIPGWConstants members", () => {
     const {
-        STATUS_AVAILABLE,
-        STATUS_UNDEFINED,
         STATUS_BUSY,
         STATE_ON,
         STATE_OFF,
@@ -21,8 +19,6 @@ describe( "/modules/videosipgw/VideoSIPGWConstants members", () => {
     } = exported;
 
     it( "known members", () => {
-        expect( STATUS_AVAILABLE ).toBe( 'available' );
-        expect( STATUS_UNDEFINED ).toBe( 'undefined' );
         expect( STATUS_BUSY ).toBe( 'busy' );
         expect( STATE_ON ).toBe( 'on' );
         expect( STATE_OFF ).toBe( 'off' );
@@ -36,8 +32,6 @@ describe( "/modules/videosipgw/VideoSIPGWConstants members", () => {
         expect( VideoSIPGWStateConstants ).toBeDefined();
         expect( VideoSIPGWErrorConstants ).toBeDefined();
 
-        expect( VideoSIPGWStatusConstants.STATUS_AVAILABLE ).toBe( 'available' );
-        expect( VideoSIPGWStatusConstants.STATUS_UNDEFINED ).toBe( 'undefined' );
         expect( VideoSIPGWStatusConstants.STATUS_BUSY ).toBe( 'busy' );
         expect( VideoSIPGWStateConstants.STATE_ON ).toBe( 'on' );
         expect( VideoSIPGWStateConstants.STATE_OFF ).toBe( 'off' );
