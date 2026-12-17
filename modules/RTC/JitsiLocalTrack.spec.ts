@@ -427,17 +427,62 @@ describe('JitsiLocalTrack', () => {
             expect(calls).toEqual([ 'old stop', 'old dispose' ]);
         });
 
-        it('disposes a new effect that could not be added to the peerconnection', async () => {
+        it('disposes a new effect that fails to start', async () => {
             const { localTrack } = createTrack([ disposableEffect('old') ]);
+            const newEffect = disposableEffect('new');
 
+            newEffect.startEffect = () => {
+                throw new Error('failed');
+            };
             localTrack.conference = {
-                _addLocalTrackToPc: () => Promise.reject(new Error('failed')),
+                _addLocalTrackToPc: () => Promise.resolve(),
                 _removeLocalTrackFromPc: () => Promise.resolve()
             };
 
-            await expectAsync(localTrack.setEffect(disposableEffect('new'))).toBeRejected();
+            await expectAsync(localTrack.setEffect(newEffect)).toBeRejectedWithError('failed');
 
-            expect(calls).toEqual([ 'old stop', 'old dispose', 'new stop', 'new dispose' ]);
+            expect(calls).toEqual([ 'old stop', 'old dispose', 'new dispose' ]);
+        });
+
+        it('disposes an effect that is set while the track is being disposed, without starting it', async () => {
+            const { localTrack } = createTrack();
+            const effect = disposableEffect('late');
+            const { promise: removed, resolve } = Promise.withResolvers<void>();
+
+            spyOn(effect, 'startEffect');
+            localTrack.conference = { removeTrack: () => removed };
+
+            const disposed = localTrack.dispose();
+
+            await localTrack.setEffect(effect);
+            resolve();
+            await disposed;
+
+            expect(localTrack.disposed).toBeTrue();
+            expect(effect.startEffect).not.toHaveBeenCalled();
+            expect(calls).toEqual([ 'late dispose' ]);
+        });
+
+        it('disposes an effect that is still being set when the track is disposed', async () => {
+            const { localTrack } = createTrack();
+            const effect = disposableEffect('pending');
+            const { promise: removedFromPc, resolve } = Promise.withResolvers<void>();
+
+            spyOn(effect, 'startEffect');
+            localTrack.conference = {
+                _addLocalTrackToPc: () => Promise.resolve(),
+                _removeLocalTrackFromPc: () => removedFromPc,
+                removeTrack: () => Promise.resolve()
+            };
+
+            const effectSet = localTrack.setEffect(effect);
+
+            await localTrack.dispose();
+            resolve();
+            await effectSet;
+
+            expect(effect.startEffect).not.toHaveBeenCalled();
+            expect(calls).toEqual([ 'pending dispose' ]);
         });
     });
 });

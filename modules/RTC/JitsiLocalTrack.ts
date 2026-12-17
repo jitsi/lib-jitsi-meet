@@ -86,6 +86,7 @@ export interface IAudioConstraints {
  * One <tt>JitsiLocalTrack</tt> corresponds to one WebRTC MediaStreamTrack.
  */
 export default class JitsiLocalTrack extends JitsiTrack {
+    private _disposing: boolean;
     private _setEffectInProgress: boolean;
     private _constraints: ITrackConstraints;
     private _prevSetMuted: Promise<void>;
@@ -152,6 +153,7 @@ export default class JitsiLocalTrack extends JitsiTrack {
             mediaType,
             videoType);
 
+        this._disposing = false;
         this._setEffectInProgress = false;
         const effect = effects.find(e => e.isEnabled(this));
 
@@ -689,7 +691,12 @@ export default class JitsiLocalTrack extends JitsiTrack {
             }
         }
         if (effect) {
-            this._startStreamEffect(effect);
+            // dispose() was called while setEffect() was in progress.
+            if (this._disposing) {
+                effect.dispose?.();
+            } else {
+                this._startStreamEffect(effect);
+            }
         }
     }
 
@@ -704,6 +711,8 @@ export default class JitsiLocalTrack extends JitsiTrack {
         if (this.disposed) {
             return;
         }
+
+        this._disposing = true;
 
         // Remove the effect instead of stopping it so that the original stream is restored
         // on both the local track and on the peerconnection.
@@ -958,13 +967,20 @@ export default class JitsiLocalTrack extends JitsiTrack {
     }
 
     /**
-     * Sets the effect and switches between the modified stream and original one.
+     * Sets the effect and switches between the modified stream and original one. An effect set on a track that is
+     * being disposed, or already is, is not started but only disposed.
      *
      * @param {Object} effect - Represents the effect instance to be used.
      * @returns {Promise}
      */
     setEffect(effect?: IStreamEffect): Promise<void> {
         if (typeof this._streamEffect === 'undefined' && typeof effect === 'undefined') {
+            return Promise.resolve();
+        }
+
+        if (effect && this._disposing) {
+            effect.dispose?.();
+
             return Promise.resolve();
         }
 
