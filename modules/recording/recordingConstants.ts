@@ -4,6 +4,7 @@ export interface IRecordingConstants {
         BUSY: string;
         ERROR: string;
         FORBIDDEN: string;
+        NOT_ALLOWED: string;
         POLICY_VIOLATION: string;
         RESOURCE_CONSTRAINT: string;
         SERVICE_UNAVAILABLE: string;
@@ -26,6 +27,7 @@ const recordingConstants: IRecordingConstants = {
         BUSY: 'busy',
         ERROR: 'error',
         FORBIDDEN: 'forbidden',
+        NOT_ALLOWED: 'not-allowed',
         POLICY_VIOLATION: 'policy-violation',
         RESOURCE_CONSTRAINT: 'resource-constraint',
         SERVICE_UNAVAILABLE: 'service-unavailable',
