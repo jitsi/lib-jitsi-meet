@@ -118,7 +118,7 @@ export default class VADAudioAnalyser extends EventEmitter {
             // that needs it.
             if (!activeDetector.length && this._isVADEmitterRunning) {
                 this._stopVADEmitter();
-            } else if (!this._isVADEmitterRunning) {
+            } else if (activeDetector.length && !this._isVADEmitterRunning) {
                 this._startVADEmitter();
             }
         });
