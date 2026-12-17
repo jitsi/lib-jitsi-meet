@@ -343,4 +343,101 @@ describe('JitsiLocalTrack', () => {
             expect(localTrack.isEnded()).toBeTrue();
         });
     });
+
+    describe('effect disposal', () => {
+        let calls: string[];
+
+        beforeEach(() => {
+            calls = [];
+        });
+
+        function disposableEffect(name: string, kind = 'audio'): IStreamEffect {
+            return {
+                dispose: () => calls.push(`${name} dispose`),
+                isEnabled: () => true,
+                startEffect: () => {
+                    const output = { ...fakeTrack(name), kind };
+
+                    return { ...fakeStream(output), active: true, getVideoTracks: () => [ output ] };
+                },
+                stopEffect: () => calls.push(`${name} stop`)
+            } as unknown as IStreamEffect;
+        }
+
+        function createVideoTrack(effect: IStreamEffect): any {
+            const cameraTrack = { ...fakeTrack('FaceTime HD Camera'), kind: 'video' };
+
+            return new JitsiLocalTrack({
+                constraints: { height: { ideal: 720 }, width: { ideal: 1280 } },
+                deviceId: 'camera-1',
+                effects: [ effect ],
+                mediaType: MediaType.VIDEO,
+                rtcId: 1,
+                stream: {
+                    active: true,
+                    getTracks: () => [ cameraTrack ],
+                    getVideoTracks: () => [ cameraTrack ]
+                } as unknown as MediaStream,
+                track: cameraTrack,
+                videoType: 'camera'
+            } as any);
+        }
+
+        it('disposes a replaced effect after stopping it', async () => {
+            const { localTrack } = createTrack([ disposableEffect('old') ]);
+
+            await localTrack.setEffect(disposableEffect('new'));
+
+            expect(calls).toEqual([ 'old stop', 'old dispose' ]);
+        });
+
+        it('disposes a cleared effect', async () => {
+            const { localTrack } = createTrack([ disposableEffect('old') ]);
+
+            await localTrack.setEffect(undefined);
+
+            expect(calls).toEqual([ 'old stop', 'old dispose' ]);
+        });
+
+        it('disposes the effect of a disposed track once', async () => {
+            const { localTrack } = createTrack([ disposableEffect('old') ]);
+
+            await localTrack.dispose();
+            await localTrack.dispose();
+
+            expect(calls).toEqual([ 'old stop', 'old dispose' ]);
+        });
+
+        it('does not dispose an effect that is set again', async () => {
+            const effect = disposableEffect('same');
+            const { localTrack } = createTrack([ effect ]);
+
+            await localTrack.setEffect(effect);
+
+            expect(calls).toEqual([ 'same stop' ]);
+        });
+
+        it('keeps the effect of a muted video track and disposes it when it is replaced', async () => {
+            const localTrack = createVideoTrack(disposableEffect('old', 'video'));
+
+            await localTrack.mute();
+            expect(calls).toEqual([ 'old stop' ]);
+
+            await localTrack.setEffect(disposableEffect('new', 'video'));
+            expect(calls).toEqual([ 'old stop', 'old dispose' ]);
+        });
+
+        it('disposes a new effect that could not be added to the peerconnection', async () => {
+            const { localTrack } = createTrack([ disposableEffect('old') ]);
+
+            localTrack.conference = {
+                _addLocalTrackToPc: () => Promise.reject(new Error('failed')),
+                _removeLocalTrackFromPc: () => Promise.resolve()
+            };
+
+            await expectAsync(localTrack.setEffect(disposableEffect('new'))).toBeRejected();
+
+            expect(calls).toEqual([ 'old stop', 'old dispose', 'new stop', 'new dispose' ]);
+        });
+    });
 });

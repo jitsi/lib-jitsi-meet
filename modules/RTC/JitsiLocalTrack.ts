@@ -31,6 +31,11 @@ import TraceablePeerConnection from './TraceablePeerConnection';
 const logger = getLogger('rtc:JitsiLocalTrack');
 
 export interface IStreamEffect {
+    /**
+     * Called when the effect is removed from the track: replaced, cleared, or the track is disposed. Unlike
+     * {@link stopEffect} it is not called on mute, so the effect can release what it keeps for a restart.
+     */
+    dispose?: () => void;
     isEnabled: (track: JitsiLocalTrack) => boolean;
     isMuted?: () => boolean;
     setMuted?: (muted: boolean) => void;
@@ -673,9 +678,15 @@ export default class JitsiLocalTrack extends JitsiTrack {
      * @returns {void}
      */
     private _switchStreamEffect(effect?: IStreamEffect): void {
-        if (this._streamEffect) {
+        const previousEffect = this._streamEffect;
+
+        if (previousEffect) {
             this._stopStreamEffect();
             this._streamEffect = undefined;
+
+            if (previousEffect !== effect) {
+                previousEffect.dispose?.();
+            }
         }
         if (effect) {
             this._startStreamEffect(effect);
@@ -968,7 +979,13 @@ export default class JitsiLocalTrack extends JitsiTrack {
         // In case we have an audio track that is being enhanced with an effect, we still want it to be applied,
         // even if the track is muted. Where as for video the actual track doesn't exists if it's muted.
         if (this.isMuted() && !this.isAudioTrack()) {
+            const previousEffect = this._streamEffect;
+
             this._streamEffect = effect;
+
+            if (previousEffect !== effect) {
+                previousEffect?.dispose?.();
+            }
 
             return Promise.resolve();
         }
