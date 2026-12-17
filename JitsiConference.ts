@@ -5008,6 +5008,18 @@ export default class JitsiConference extends Listenable {
     }
 
     /**
+     * Returns the number of bytes that are queued on the bridge channel and
+     * not transmitted yet. A sender of frequent messages can use it to wait
+     * while the channel is congested. A value of 0 does not mean that the
+     * channel is open.
+     *
+     * @returns {number} The buffered amount, or 0 if there is no bridge channel.
+     */
+    public getBridgeChannelBufferedAmount(): number {
+        return this.rtc?.getBridgeChannelBufferedAmount() ?? 0;
+    }
+
+    /**
      * Sends a message via the data channel.
      * @param {string} to - The ID of the endpoint to receive the message, or empty string to broadcast.
      * @param {object} payload - The payload of the message.

@@ -41,6 +41,22 @@ describe('BridgeChannel', () => {
         expect(bridgeChannel.mode).toBe('datachannel');
     });
 
+    describe('getBufferedAmount', () => {
+        it('returns the buffered amount of the channel', () => {
+            channel.bufferedAmount = 1234;
+
+            expect(bridgeChannel.getBufferedAmount()).toBe(1234);
+        });
+
+        it('returns 0 when the channel is closed', () => {
+            channel.bufferedAmount = 1234;
+            channel.close = () => undefined;
+            bridgeChannel.close();
+
+            expect(bridgeChannel.getBufferedAmount()).toBe(0);
+        });
+    });
+
     describe('SyntheticSourceSendingChangeEvent', () => {
         const event = {
             colibriClass: 'SyntheticSourceSendingChangeEvent',

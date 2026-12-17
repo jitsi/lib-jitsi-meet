@@ -208,6 +208,16 @@ export default class BridgeChannel {
     }
 
     /**
+     * Returns the number of bytes that are queued on the underlying
+     * RTCDataChannel or WebSocket and not transmitted yet.
+     *
+     * @returns {number} The buffered amount, or 0 if there is no channel.
+     */
+    getBufferedAmount(): number {
+        return this._channel?.bufferedAmount ?? 0;
+    }
+
+    /**
      * Whether there is an underlying RTCDataChannel or WebSocket and it's
      * open.
      * @return {boolean}
