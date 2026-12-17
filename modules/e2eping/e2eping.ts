@@ -226,7 +226,7 @@ export default class E2ePing {
     conference: JitsiConference;
     eventEmitter: any;
     sendMessage: (message: IPingMessage, participantId: string) => void;
-    participants: { [key: string]: ParticipantWrapper; };
+    participants: Map<string, ParticipantWrapper>;
     numRequests: number;
     maxConferenceSize: number;
     maxMessagesPerSecond: number;
@@ -245,7 +245,7 @@ export default class E2ePing {
         this.sendMessage = sendMessage;
 
         // Maps a participant ID to its ParticipantWrapper
-        this.participants = {};
+        this.participants = new Map();
 
         this.numRequests = DEFAULT_NUM_REQUESTS;
         this.maxConferenceSize = DEFAULT_MAX_CONFERENCE_SIZE;
@@ -311,9 +311,11 @@ export default class E2ePing {
      * @param {JitsiParticipant} participant - The participant that joined.
      */
     participantJoined(id: string, participant: JitsiParticipant): void {
-        if (this.participants[id]) {
+        const existingWrapper = this.participants.get(id);
+
+        if (existingWrapper) {
             logger.info(`Participant wrapper already exists for ${id}. Clearing.`);
-            this.participants[id].stop();
+            existingWrapper.stop();
         }
 
         if (this.conference.getParticipants().length > this.maxConferenceSize) {
@@ -325,7 +327,7 @@ export default class E2ePing {
         // the IDs.
         if (this.conference.myUserId() > id) {
             logger.info(`Starting e2eping for participant ${id}`);
-            this.participants[id] = new ParticipantWrapper(participant, this);
+            this.participants.set(id, new ParticipantWrapper(participant, this));
         }
     }
 
@@ -333,9 +335,7 @@ export default class E2ePing {
      * Remove a participant without calling "stop".
      */
     removeParticipant(id: string): void {
-        if (this.participants[id]) {
-            delete this.participants[id];
-        }
+        this.participants.delete(id);
     }
 
     /**
@@ -344,10 +344,8 @@ export default class E2ePing {
      * @param {String} id - The ID of the participant.
      */
     participantLeft(id: string): void {
-        if (this.participants[id]) {
-            this.participants[id].stop();
-            delete this.participants[id];
-        }
+        // Stopping the wrapper also removes it from the map.
+        this.participants.get(id)?.stop();
     }
 
     /**
@@ -378,7 +376,7 @@ export default class E2ePing {
      * @param {Object} response - The response.
      */
     handleResponse(participantId: string, response: { id: number; }): void {
-        const participantWrapper = this.participants[participantId];
+        const participantWrapper = this.participants.get(participantId);
 
         if (participantWrapper) {
             participantWrapper.handleResponse(response);
@@ -395,12 +393,10 @@ export default class E2ePing {
         this.conference.off(JitsiConferenceEvents.USER_LEFT, this.participantLeft);
         this.conference.off(JitsiConferenceEvents.ENDPOINT_MESSAGE_RECEIVED, this.messageReceived);
 
-        for (const id in this.participants) {
-            if (this.participants.hasOwnProperty(id)) {
-                this.participants[id].stop();
-            }
+        for (const participantWrapper of this.participants.values()) {
+            participantWrapper.stop();
         }
 
-        this.participants = {};
+        this.participants.clear();
     }
 }
