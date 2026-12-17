@@ -292,9 +292,11 @@ export default class StatsCollector {
         };
         let bitrateDownload = 0;
         let bitrateUpload = 0;
-        const resolutions = {};
-        const framerates = {};
-        const codecs = {};
+
+        // Keyed by participant ID. Without a prototype, an ID such as "constructor" does not find an inherited member.
+        const resolutions = Object.create(null);
+        const framerates = Object.create(null);
+        const codecs = Object.create(null);
         let audioBitrateDownload = 0;
         let audioBitrateUpload = 0;
         let videoBitrateDownload = 0;

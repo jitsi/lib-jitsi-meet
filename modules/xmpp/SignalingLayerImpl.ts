@@ -66,7 +66,9 @@ export default class SignalingLayerImpl extends SignalingLayer {
         this._ssrcOwners = new Map();
         this._chatRoom = null;
         this._localSourceState = { };
-        this._remoteSourceState = { };
+
+        // Without a prototype, an endpoint ID such as "constructor" does not find an inherited member.
+        this._remoteSourceState = Object.create(null);
 
     }
 
