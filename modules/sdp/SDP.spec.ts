@@ -101,6 +101,47 @@ describe('SDP', () => {
 
             expect(videoSources.length).toBe(2);
         });
+        it('takes each payload type\'s rtpmap, fmtp and rtcp-fb lines, not ones it prefixes', () => {
+            const sdp = new SDP(testSdp
+                .replace('m=audio 9 UDP/TLS/RTP/SAVPF 111 126', 'm=audio 9 UDP/TLS/RTP/SAVPF 96 9')
+                .replace([
+                    'a=rtpmap:111 opus/48000/2\r\n',
+                    'a=rtpmap:126 telephone-event/8000\r\n',
+                    'a=fmtp:126 0-15\r\n',
+                    'a=fmtp:111 minptime=10;useinbandfec=1\r\n'
+                ].join(''), [
+                    'a=rtpmap:96 opus/48000/2\r\n',
+                    'a=rtpmap:9 G722/8000\r\n',
+                    'a=fmtp:96 minptime=10;useinbandfec=1\r\n',
+                    'a=rtcp-fb:96 transport-cc\r\n'
+                ].join('')));
+            const accept = $iq({
+                to: 'peerjid',
+                type: 'set'
+            })
+                .c('jingle', {
+                    xmlns: 'urn:xmpp:jingle:1',
+                    action: 'session-accept',
+                    initiator: false,
+                    responder: true,
+                    sid: 'temp-sid'
+                });
+
+            sdp.toJingle(accept, 'responder');
+
+            const { nodeTree } = accept;
+            const g722 = nodeTree.querySelector('description[media=\'audio\']>payload-type[id=\'9\']');
+
+            const opus = nodeTree.querySelector('description[media=\'audio\']>payload-type[id=\'96\']');
+
+            expect(g722.getAttribute('name')).toBe('G722');
+            expect(g722.querySelectorAll('parameter').length).toBe(0);
+            expect(g722.querySelectorAll('rtcp-fb').length).toBe(0);
+            expect(opus.getAttribute('name')).toBe('opus');
+            expect(opus.querySelector('parameter[name=\'minptime\']')).not.toBeNull();
+            expect(opus.querySelector('rtcp-fb[type=\'transport-cc\']')).not.toBeNull();
+        });
+
         it('put source names as source element attributes', () => {
             FeatureFlags.init({ });
 
@@ -1778,6 +1819,75 @@ a=rtcp-mux
             sdp.updateRemoteSources(sourceMap, true /* isAdd */);
 
             expect(sdp.media[0].match(/^a=msid:/gm)?.length).toBe(1);
+        });
+    });
+
+    describe('exact ssrc matching on the bridge connection', () => {
+        it('removes a source from its own m-line when an earlier m-line has an ssrc it prefixes', () => {
+            const videoMLine = (mid: number, ssrc: string, msid: string) => [
+                'm=video 9 UDP/TLS/RTP/SAVPF 100\r\n',
+                'c=IN IP4 0.0.0.0\r\n',
+                'a=rtpmap:100 VP8/90000\r\n',
+                `a=mid:${mid}\r\n`,
+                `a=msid:${msid}\r\n`,
+                'a=sendonly\r\n',
+                `a=ssrc:${ssrc} msid:${msid}\r\n`
+            ].join('');
+            const sdp = new SDP([
+                'v=0\r\n',
+                'o=- 123 2 IN IP4 127.0.0.1\r\n',
+                's=-\r\n',
+                't=0 0\r\n',
+                'a=group:BUNDLE 0 1\r\n',
+                videoMLine(0, '123456', 'other track2'),
+                videoMLine(1, '12345', 'stream track')
+            ].join(''));
+
+            const updated = sdp.updateRemoteSources(new Map([ [ 'src', {
+                groups: [],
+                mediaType: MediaType.VIDEO,
+                ssrcList: [ '12345' ]
+            } ] ]), false /* isAdd */);
+
+            expect(updated).toEqual([ 1 ]);
+            expect(sdp.media[0]).toEqual(videoMLine(0, '123456', 'other track2'));
+            expect(sdp.media[1]).toMatch(/^m=video 0 /);
+            expect(sdp.media[1]).not.toContain('a=ssrc:12345 ');
+        });
+
+        it('does not pair a source with a group whose ssrcs only contain its digits', () => {
+            const sdp = new SDP('');
+
+            sdp.fromJingle(createStanzaElement(
+                `<jingle xmlns='urn:xmpp:jingle:1'>
+                    <content name='video'>
+                        <description xmlns='urn:xmpp:jingle:apps:rtp:1' media='video'>
+                            <payload-type clockrate='90000' name='VP8' id='100'/>
+                            <source ssrc='200' xmlns='urn:xmpp:jingle:apps:rtp:ssma:0'>
+                                <parameter name='msid' value='a-video-0 track-a'/>
+                            </source>
+                            <source ssrc='12001' xmlns='urn:xmpp:jingle:apps:rtp:ssma:0'>
+                                <parameter name='msid' value='b-video-0 track-b'/>
+                            </source>
+                            <source ssrc='22001' xmlns='urn:xmpp:jingle:apps:rtp:ssma:0'>
+                                <parameter name='msid' value='b-video-0 track-b'/>
+                            </source>
+                            <ssrc-group semantics='FID' xmlns='urn:xmpp:jingle:apps:rtp:ssma:0'>
+                                <source ssrc='12001'/>
+                                <source ssrc='22001'/>
+                            </ssrc-group>
+                        </description>
+                    </content>
+                </jingle>`
+            ));
+
+            const sourceA = sdp.media.find(m => m.includes('a=ssrc:200 '));
+            const sourceB = sdp.media.find(m => m.includes('a=ssrc:12001 '));
+
+            expect(sourceA).not.toContain('a=ssrc:12001 ');
+            expect(sourceA).not.toContain('a=ssrc-group:');
+            expect(sourceB).toContain('a=ssrc:22001 ');
+            expect(sourceB).toContain('a=ssrc-group:FID 12001 22001\r\n');
         });
     });
 });

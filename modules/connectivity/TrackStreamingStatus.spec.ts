@@ -289,6 +289,12 @@ describe('TrackStreamingStatusImpl init/dispose', () => {
                 expect(mockConference.statistics.listeners.length).toBe(0);
             });
 
+            it('registers the signalling mute listener and removes it on dispose', () => {
+                expect(mockTrack.listenerCount(JitsiTrackEvents.TRACK_MUTE_CHANGED)).toBe(1);
+                impl.dispose();
+                expect(mockTrack.listenerCount(JitsiTrackEvents.TRACK_MUTE_CHANGED)).toBe(0);
+            });
+
             it('does not register RTC mute/unmute listeners', () => {
                 // If RTC mute listeners were registered, onTrackRtcMuted would affect state.
                 // Trigger a fake RTC mute event — it should have no effect.
@@ -821,6 +827,22 @@ describe('TrackStreamingStatusImpl end-to-end — JVB mode', () => {
 
         expect(impl._statsTrackFrozen).toBeFalse();
         expect(mockTrack.getTrackStreamingStatus()).toBe(TrackStreamingStatus.ACTIVE);
+    });
+
+    it('goes back to ACTIVE when the signalling mute arrives after the source left forwarded sources', () => {
+        mockRtc.removeForwardedSource(SOURCE_NAME);
+        mockConference.emit(JitsiConferenceEvents.FORWARDED_SOURCES_CHANGED, [ SOURCE_NAME ], [], Date.now());
+        expect(mockTrack.getTrackStreamingStatus()).toBe(TrackStreamingStatus.INACTIVE);
+
+        mockTrack.setMuted(true);
+        mockTrack.emit(JitsiTrackEvents.TRACK_MUTE_CHANGED, mockTrack);
+
+        expect(mockTrack.getTrackStreamingStatus()).toBe(TrackStreamingStatus.ACTIVE);
+
+        mockTrack.setMuted(false);
+        mockTrack.emit(JitsiTrackEvents.TRACK_MUTE_CHANGED, mockTrack);
+
+        expect(mockTrack.getTrackStreamingStatus()).toBe(TrackStreamingStatus.INACTIVE);
     });
 });
 

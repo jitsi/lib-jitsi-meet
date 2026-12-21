@@ -85,6 +85,7 @@ import { TransportCost } from './service/RTC/TransportCost';
 import { VideoType } from './service/RTC/VideoType';
 import { MAX_CONNECTION_RETRIES } from './service/connectivity/Constants';
 import { IMediaConnectivity, MediaConnectivityStatus } from './service/connectivity/MediaConnectivity';
+import { MediaRecovery } from './service/connectivity/MediaRecovery';
 import {
     AnalyticsEvents,
     createConferenceEvent,
@@ -219,6 +220,11 @@ const JINGLE_SI_TIMEOUT: number = 5000;
  * falling back to a session restart.
  */
 const JVB_ICE_RESTART_RECOVERY_TIMEOUT = 15000;
+
+/**
+ * How long (ms) JVB ICE must stay connected without interruption for the retry count to reset when the period ends.
+ */
+const JVB_ICE_STABLE_DURATION = 60000;
 
 /**
  * How many consecutive stats samples must show P2P on a costlier path than the JVB before falling back. ICE keeps
@@ -366,7 +372,9 @@ export default class JitsiConference extends Listenable {
     private _videoSenderLimitReached?: boolean;
     private _firefoxP2pEnabled: boolean;
     private _iceRestarts: number;
+    private _jvbIceConnectedSince?: number;
     private _lastMediaConnectivity?: IMediaConnectivity;
+    private _mediaRecovery: MediaRecovery = MediaRecovery.FULL;
     private _unsubscribers: Array<() => void>;
     private _xmpp: XMPP;
 
@@ -611,7 +619,8 @@ export default class JitsiConference extends Listenable {
             && (this.options.config.testing?.enableFirefoxP2p ?? true);
 
         /**
-         * Number of times ICE restarts that have been attempted after ICE connectivity with the JVB was lost.
+         * Number of JVB ICE restart attempts. With full media recovery, it's reset when an uninterrupted connected
+         * period of at least {@link JVB_ICE_STABLE_DURATION} ms ends.
          */
         this._iceRestarts = 0;
         this._unsubscribers = [];
@@ -695,6 +704,9 @@ export default class JitsiConference extends Listenable {
 
         this._onIceConnectionRestored = this._onIceConnectionRestored.bind(this);
         this.room.addListener(XMPPEvents.CONNECTION_RESTORED, this._onIceConnectionRestored);
+
+        this._onIceConnectionStateChanged = this._onIceConnectionStateChanged.bind(this);
+        this.room.addListener(XMPPEvents.ICE_CONNECTION_STATE_CHANGED, this._onIceConnectionStateChanged);
 
         this._onP2PTerminationRequired = this._onP2PTerminationRequired.bind(this);
         this.room.addListener(XMPPEvents.P2P_TERMINATION_REQUIRED, this._onP2PTerminationRequired);
@@ -1977,6 +1989,45 @@ export default class JitsiConference extends Listenable {
     }
 
     /**
+     * Tracks how long the JVB session's ICE stays connected or completed. Any other state ends the period.
+     * @see _endJvbIceConnectedPeriod
+     * @param {JingleSessionPC} session - The Jingle session whose ICE state changed.
+     * @param {RTCIceConnectionState} state - The new ICE connection state.
+     * @private
+     */
+    private _onIceConnectionStateChanged(session: JingleSessionPC, state: RTCIceConnectionState): void {
+        if (session !== this.jvbJingleSession) {
+            return;
+        }
+
+        if (state === 'connected' || state === 'completed') {
+            this._jvbIceConnectedSince ??= window.performance.now();
+        } else {
+            this._endJvbIceConnectedPeriod();
+        }
+    }
+
+    /**
+     * Ends the current JVB ICE connected period and, with full media recovery, resets the restart count if it lasted
+     * at least {@link JVB_ICE_STABLE_DURATION} ms.
+     * @private
+     */
+    private _endJvbIceConnectedPeriod(): void {
+        if (this._jvbIceConnectedSince !== undefined && this._iceRestarts > 0) {
+            const connectedFor = window.performance.now() - this._jvbIceConnectedSince;
+            const reset = connectedFor >= JVB_ICE_STABLE_DURATION && this._mediaRecovery === MediaRecovery.FULL;
+
+            logger.info(`JVB ICE stayed connected for ${Math.round(connectedFor)}ms. `
+                + `${reset ? 'Resetting' : 'Keeping'} the ICE restart count `
+                + `(${this._iceRestarts}/${MAX_CONNECTION_RETRIES}, ${this._mediaRecovery} recovery).`);
+            if (reset) {
+                this._iceRestarts = 0;
+            }
+        }
+        this._jvbIceConnectedSince = undefined;
+    }
+
+    /**
      * Handles CONNECTION_ICE_FAILED event.
      * @param {JingleSessionPC} session - The Jingle session.
      * @private
@@ -2001,11 +2052,22 @@ export default class JitsiConference extends Listenable {
                 reason: JingleReasonCondition.CONNECTIVITY_ERROR,
                 reasonDescription: 'ICE FAILED'
             });
-        } else if (session && this.jvbJingleSession === session && this._iceRestarts < MAX_CONNECTION_RETRIES) {
+
+            return;
+        }
+
+        if (session !== this.jvbJingleSession) {
+            return;
+        }
+
+        if (this._mediaRecovery !== MediaRecovery.NONE && this._iceRestarts < MAX_CONNECTION_RETRIES) {
             // Use an exponential backoff timer for ICE restarts.
             const jitterDelay = getJitterDelay(this._iceRestarts, 1000 /* min. delay */);
 
             setTimeout(() => {
+                if (this._mediaRecovery === MediaRecovery.NONE) {
+                    return;
+                }
                 this._iceRestarts++;
                 if (this.isIceRestartSupported()) {
                     logger.info(`Attempting an in-place ICE restart after ${jitterDelay}`);
@@ -2016,15 +2078,25 @@ export default class JitsiConference extends Listenable {
                     this._delayedIceFailed.start();
                 }
             }, jitterDelay);
-        } else if (this.jvbJingleSession === session) {
+
+            return;
+        }
+
+        Statistics.sendAnalyticsAndLog(
+            createJvbIceFailedEvent(
+                AnalyticsEvents.ACTION_JVB_ICE_FAILED,
+                {
+                    mediaRecovery: this._mediaRecovery,
+                    participantId: this.myUserId(),
+                    userRegion: this.options.config.deploymentInfo?.userRegion
+                }));
+
+        if (this._mediaRecovery === MediaRecovery.NONE) {
+            logger.info('ICE failed, not recovering the media session');
+        } else if (this._mediaRecovery === MediaRecovery.RESTART_ONLY) {
+            logger.warn('ICE failed after the attempts to re-establish it, staying in the conference without media');
+        } else {
             logger.warn('ICE failed, force reloading the conference after failed attempts to re-establish ICE');
-            Statistics.sendAnalyticsAndLog(
-                createJvbIceFailedEvent(
-                    AnalyticsEvents.ACTION_JVB_ICE_FAILED,
-                    {
-                        participantId: this.myUserId(),
-                        userRegion: this.options.config.deploymentInfo?.userRegion
-                    }));
             this.eventEmitter.emit(JitsiConferenceEvents.CONFERENCE_FAILED, JitsiConferenceErrors.ICE_FAILED);
         }
     }
@@ -2039,6 +2111,12 @@ export default class JitsiConference extends Listenable {
      */
     private _restartJvbIceWithFallback(): void {
         const fallback = (message: string) => {
+            if (this._mediaRecovery === MediaRecovery.NONE) {
+                logger.info(`${message}, not falling back to a session restart with media recovery off`);
+
+                return;
+            }
+
             logger.warn(`${message}, falling back to a session restart`);
             this._delayedIceFailed = new IceFailedHandling(this);
             this._delayedIceFailed.start();
@@ -2696,6 +2774,23 @@ export default class JitsiConference extends Listenable {
     }
 
     /**
+     * Sets how the JVB media session recovers when its ICE fails. Switching to {@link MediaRecovery.NONE} also drops
+     * the restarts that haven't started yet, e.g. once the user hears the meeting by phone. Leaving it only affects
+     * later failures: an ICE failure that it ignored isn't recovered.
+     *
+     * @param {MediaRecovery} recovery - How to recover.
+     * @returns {void}
+     */
+    public setMediaRecovery(recovery: MediaRecovery): void {
+        logger.info(`Media recovery: ${recovery}`);
+        this._mediaRecovery = recovery;
+
+        if (recovery === MediaRecovery.NONE) {
+            this._delayedIceFailed?.cancel();
+        }
+    }
+
+    /**
    * Sends the 'VideoTypeMessage' to the bridge on the bridge channel so that the bridge can make bitrate allocation
    * decisions based on the video type of the local source.
    *
@@ -2739,13 +2834,17 @@ export default class JitsiConference extends Listenable {
             return;
         }
 
+        this._endJvbIceConnectedPeriod();
+
         // Remove remote JVB tracks.
         !this.isP2PActive() && this._removeRemoteJVBTracks();
 
         logger.info('Stopping stats for jvb connection');
         this.statistics.stopRemoteStats(this.jvbJingleSession.peerconnection);
 
-        this.jvbJingleSession.terminate(
+        const session = this.jvbJingleSession;
+
+        session.terminate(
             () => {
                 if (requestRestart && sendSessionTerminate) {
                     logger.info('session-terminate for ice restart - done');
@@ -2753,7 +2852,15 @@ export default class JitsiConference extends Listenable {
                 this.jvbJingleSession = null;
             },
             error => {
-                if (requestRestart && sendSessionTerminate) {
+                if (requestRestart && sendSessionTerminate && this._mediaRecovery !== MediaRecovery.FULL) {
+                    logger.error('session-terminate for ice restart failed, staying in the conference without media');
+
+                    // The session is closed, whether Jicofo rejected the request or didn't reply. One that Jicofo
+                    // started meanwhile stays.
+                    if (this.jvbJingleSession === session) {
+                        this.jvbJingleSession = null;
+                    }
+                } else if (requestRestart && sendSessionTerminate) {
                     logger.error('session-terminate for ice restart failed: reloading the client');
 
                     // Initiate a client reload if Jicofo responds to the session-terminate with an error.
@@ -3195,6 +3302,7 @@ export default class JitsiConference extends Listenable {
             XMPPEvents.CONNECTION_ESTABLISHED,
             this._onIceConnectionEstablished
         );
+        room.removeListener(XMPPEvents.ICE_CONNECTION_STATE_CHANGED, this._onIceConnectionStateChanged);
 
         room.removeListener(
             XMPPEvents.CONFERENCE_PROPERTIES_CHANGED,
@@ -4519,6 +4627,7 @@ export default class JitsiConference extends Listenable {
             `Call ended: ${reasonCondition} - ${reasonText} P2P ?${
                 jingleSession.isP2P}`);
         if (jingleSession === this.jvbJingleSession) {
+            this._endJvbIceConnectedPeriod();
             this.wasStopped = true;
 
             Statistics.sendAnalytics(
@@ -4896,6 +5005,18 @@ export default class JitsiConference extends Listenable {
      */
     isFocus(mucJid: string): Nullable<boolean> {
         return this.room ? this.room.isFocus(mucJid) : null;
+    }
+
+    /**
+     * Returns the number of bytes that are queued on the bridge channel and
+     * not transmitted yet. A sender of frequent messages can use it to wait
+     * while the channel is congested. A value of 0 does not mean that the
+     * channel is open.
+     *
+     * @returns {number} The buffered amount, or 0 if there is no bridge channel.
+     */
+    public getBridgeChannelBufferedAmount(): number {
+        return this.rtc?.getBridgeChannelBufferedAmount() ?? 0;
     }
 
     /**

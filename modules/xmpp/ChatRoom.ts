@@ -14,7 +14,17 @@ import Settings from '../settings/Settings';
 import EventEmitterForwarder from '../util/EventEmitterForwarder';
 import Listenable from '../util/Listenable';
 import { getJitterDelay } from '../util/Retry';
-import { exists, findAll, findFirst, getAttribute, getText, stripXMLInvalidChars } from '../util/XMLUtils';
+import {
+    exists,
+    findAll,
+    findFirst,
+    findFirstInChildElements,
+    getAttribute,
+    getChildElementNS,
+    getChildElementsByNamespace,
+    getText,
+    stripXMLInvalidChars
+} from '../util/XMLUtils';
 
 import AVModeration from './AVModeration';
 import BreakoutRooms from './BreakoutRooms';
@@ -183,6 +193,37 @@ const EMOJI_REGEX = emojiRegex();
  * @type {number}
  */
 const IQ_TIMEOUT = 10000;
+
+/**
+ * The namespace of the MUC user data (XEP-0045) that the room adds to the stanzas it sends.
+ */
+const MUC_USER_NS = 'http://jabber.org/protocol/muc#user';
+
+/**
+ * The namespace of the nick (XEP-0172) that holds the display name of an occupant in its presence.
+ */
+const NICK_NS = 'http://jabber.org/protocol/nick';
+
+/**
+ * The namespace of the display name that the server adds to chat messages.
+ */
+const DISPLAY_NAME_NS = 'http://jitsi.org/protocol/display-name';
+
+/**
+ * The namespace of the extended addressing (XEP-0033) that the visitor relay adds to chat messages.
+ */
+const ADDRESS_NS = 'http://jabber.org/protocol/address';
+
+/**
+ * Finds the first element which matches a selector in the muc#user elements of a stanza.
+ *
+ * @param stanza - The stanza.
+ * @param selector - CSS selector string, relative to the muc#user element (for example `:scope>status[code="110"]`).
+ * @returns The first matching element or null.
+ */
+export function findInMucUser(stanza: Element, selector: string): Element | null {
+    return findFirstInChildElements(stanza, 'x', MUC_USER_NS, selector);
+}
 
 export const parser = {
     json2packet(nodes: IPresenceNode[], packet: any): void {
@@ -834,7 +875,7 @@ export default class ChatRoom extends Listenable {
         // The room adds the muc#user element as a direct child of the presence, after the content that the client
         // sent, so the last one is the element of the room. An element with the same name that is deeper in the
         // stanza belongs to another extension and does not describe the occupant.
-        const xElements = findAll(pres, ':scope>x[*|xmlns="http://jabber.org/protocol/muc#user"]');
+        const xElements = getChildElementsByNamespace(pres, 'x', MUC_USER_NS);
         const xElement = xElements[xElements.length - 1] ?? null;
         const mucUserItem = findFirst(xElement, ':scope>item');
 
@@ -863,6 +904,14 @@ export default class ChatRoom extends Listenable {
 
         // The muc#user element is already read above, so it is not one of the nodes that are processed below.
         xElements.forEach(element => element.remove());
+
+        // The display name is the first nick element in the nick namespace. The nodes below are read by tag name
+        // only, so keep that element and remove the other nick elements.
+        const [ nickElement ] = getChildElementsByNamespace(pres, 'nick', NICK_NS);
+
+        Array.from(pres.children)
+            .filter(child => child.tagName === 'nick' && child !== nickElement)
+            .forEach(child => child.remove());
 
         const nodes: IPresenceNode[] = [];
 
@@ -1498,19 +1547,12 @@ export default class ChatRoom extends Listenable {
      * @internal
      */
     onPresenceUnavailable(pres: Element, from: string): boolean {
-        // ignore presence
-        // Use *|xmlns to match xmlns attributes across any namespace (CSS Selectors Level 3)
-        if (exists(pres, ':scope>ignore[*|xmlns="http://jitsi.org/jitmeet/"]')) {
-            return true;
-        }
-
         // room destroyed ?
-        // Use *|xmlns to match xmlns attributes across any namespace (CSS Selectors Level 3)
-        const destroySelect = findFirst(pres, ':scope>x[*|xmlns="http://jabber.org/protocol/muc#user"]>destroy');
+        const destroySelect = findInMucUser(pres, ':scope>destroy');
 
         if (destroySelect) {
             let reason;
-            const reasonSelect = findFirst(pres, ':scope>x[*|xmlns="http://jabber.org/protocol/muc#user"]>destroy>reason');
+            const reasonSelect = findInMucUser(pres, ':scope>destroy>reason');
 
             if (reasonSelect) {
                 reason = getText(reasonSelect);
@@ -1523,13 +1565,13 @@ export default class ChatRoom extends Listenable {
         }
 
         // Status code 110 indicates that this notification is "self-presence".
-        const isSelfPresence = exists(pres, ':scope>x[*|xmlns="http://jabber.org/protocol/muc#user"]>status[code="110"]');
-        const isKick = exists(pres, ':scope>x[*|xmlns="http://jabber.org/protocol/muc#user"]>status[code="307"]');
+        const isSelfPresence = Boolean(findInMucUser(pres, ':scope>status[code="110"]'));
+        const isKick = Boolean(findInMucUser(pres, ':scope>status[code="307"]'));
         const membersKeys = Object.keys(this.members);
         const isReplaceParticipant = exists(pres, ':scope>flip_device');
 
         if (isKick) {
-            const actorSelect = findFirst(pres, ':scope>x[*|xmlns="http://jabber.org/protocol/muc#user"]>item>actor');
+            const actorSelect = findInMucUser(pres, ':scope>item>actor');
             let actorNick;
 
             if (actorSelect) {
@@ -1537,7 +1579,7 @@ export default class ChatRoom extends Listenable {
             }
 
             let reason;
-            const reasonSelect = findFirst(pres, ':scope>x[*|xmlns="http://jabber.org/protocol/muc#user"]>item>reason');
+            const reasonSelect = findInMucUser(pres, ':scope>item>reason');
 
             if (reasonSelect) {
                 reason = getText(reasonSelect);
@@ -1636,17 +1678,16 @@ export default class ChatRoom extends Listenable {
             return true;
         }
 
-        const bodyEl = findFirst(msg, ':scope>body');
+        // Only a <body> in the namespace of the message is its text, as for the room.
+        const bodyEl = getChildElementNS(msg, 'body');
         const txt = bodyEl ? getText(bodyEl) : '';
 
         // A mediated invite is relayed by the room for the user who sent it. It is handled as an invite only,
         // and nothing else in the stanza is read as sent by the room.
-        // Use *|xmlns to match xmlns attributes across any namespace (CSS Selectors Level 3)
-        const invite = from === this.roomjid
-            && findFirst(msg, ':scope>x[*|xmlns="http://jabber.org/protocol/muc#user"]>invite');
+        const invite = from === this.roomjid && findInMucUser(msg, ':scope>invite');
 
         if (invite) {
-            const passwordSelect = findFirst(msg, ':scope>x[*|xmlns="http://jabber.org/protocol/muc#user"]>password');
+            const passwordSelect = findInMucUser(msg, ':scope>password');
             let password;
 
             if (passwordSelect) {
@@ -1685,10 +1726,12 @@ export default class ChatRoom extends Listenable {
         // XEP-0045 §8.1: only a groupchat message with a <subject> and no <body> or <thread> changes the subject.
         // Any other message with a <subject> is an ordinary message, and the room does not handle it as a subject
         // change. The room sends a subject change from the bare room jid or from the jid of the occupant that set it.
+        // The three elements count only in the namespace of the message (jabber:client), as they do for the room:
+        // a <subject> in another namespace is an ordinary child element, and the room relays it from any occupant.
         const subject = type === 'groupchat'
-            && !exists(msg, ':scope>body')
-            && !exists(msg, ':scope>thread')
-            && findFirst(msg, ':scope>subject');
+            && !getChildElementNS(msg, 'body')
+            && !getChildElementNS(msg, 'thread')
+            && getChildElementNS(msg, 'subject');
 
         if (subject) {
             const subjectText = getText(subject);
@@ -1719,9 +1762,7 @@ export default class ChatRoom extends Listenable {
             }
         }
 
-        // Use *|xmlns to match xmlns attributes across any namespace (CSS Selectors Level 3)
-        if (from === this.roomjid
-                && exists(msg, ':scope>x[*|xmlns="http://jabber.org/protocol/muc#user"]>status[code="104"]')) {
+        if (from === this.roomjid && findInMucUser(msg, ':scope>status[code="104"]')) {
             this.discoRoomInfo();
         }
 
@@ -1775,7 +1816,7 @@ export default class ChatRoom extends Listenable {
 
         if (replaceEl) {
             const correctedMessageId = getAttribute(replaceEl, 'id');
-            const newText = getText(findFirst(msg, ':scope>body'));
+            const newText = getText(bodyEl);
 
             if (!correctedMessageId || !newText) {
                 logger.warn('MESSAGE_CORRECTED: missing corrected message id or body');
@@ -1810,7 +1851,7 @@ export default class ChatRoom extends Listenable {
         if (txt) {
             const messageId = getAttribute(msg, 'id') || uuidv4();
             const replyToId = this._parseReplyMessage(msg);
-            const displayNameEl = findFirst(msg, ':scope>display-name[*|xmlns="http://jitsi.org/protocol/display-name"]');
+            const displayNameEl = getChildElementsByNamespace(msg, 'display-name', DISPLAY_NAME_NS)[0] ?? null;
 
             // The visitors-relay component (mod_visitors.lua / mod_fmuc.lua) always rewrites the message's "from" to
             // the bare room JID before delivering it to main-room occupants. An ordinary occupant's own message
@@ -1829,8 +1870,7 @@ export default class ChatRoom extends Listenable {
                     // Check for original visitor JID in addresses element (XEP-0033). The visitor relay appends its
                     // own addresses element after the content that the visitor sent, so the last direct child
                     // is the one that the relay added. An address that is deeper in the stanza does not count.
-                    const addressesEls
-                        = findAll(msg, ':scope>addresses[*|xmlns="http://jabber.org/protocol/address"]');
+                    const addressesEls = getChildElementsByNamespace(msg, 'addresses', ADDRESS_NS);
                     const addressesEl = addressesEls[addressesEls.length - 1];
 
                     if (addressesEl) {

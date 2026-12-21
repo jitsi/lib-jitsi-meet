@@ -42,6 +42,7 @@ import { MediaType } from './service/RTC/MediaType';
 import { VideoType } from './service/RTC/VideoType';
 import { ConnectionQualityEvents } from './service/connectivity/ConnectionQualityEvents';
 import { MediaConnectivityReason, MediaConnectivityStatus } from './service/connectivity/MediaConnectivity';
+import { MediaRecovery } from './service/connectivity/MediaRecovery';
 import { E2ePingEvents } from './service/e2eping/E2ePingEvents';
 import { createGetUserMediaEvent } from './service/statistics/AnalyticsEvents';
 import { COMMIT_HASH } from './version';
@@ -170,6 +171,7 @@ const JitsiMeetJS = {
         mediaConnectivityReason: MediaConnectivityReason,
         mediaConnectivityStatus: MediaConnectivityStatus,
         mediaPermissionState: MediaPermissionState,
+        mediaRecovery: MediaRecovery,
         permissionDenialReason: PermissionDenialReason,
         recording: recordingConstants,
         sipVideoGW: VideoSIPGWConstants,

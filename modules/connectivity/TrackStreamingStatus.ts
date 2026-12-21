@@ -300,14 +300,14 @@ export class TrackStreamingStatusImpl {
             this._onTrackRtcUnmuted = this.onTrackRtcUnmuted.bind(this);
             this.rtc.addListener(RTCEvents.REMOTE_TRACK_UNMUTE, this._onTrackRtcUnmuted);
 
-            // Listened which will be bound to JitsiRemoteTrack to listen for signalling mute/unmute events.
-            this._onSignallingMuteChanged = this.onSignallingMuteChanged.bind(this);
-            this.track.on(JitsiTrackEvents.TRACK_MUTE_CHANGED, this._onSignallingMuteChanged);
-
             // Used to send an analytics event when the video type changes.
             this._onTrackVideoTypeChanged = this.onTrackVideoTypeChanged.bind(this);
             this.track.on(JitsiTrackEvents.TRACK_VIDEOTYPE_CHANGED, this._onTrackVideoTypeChanged);
         }
+
+        // Re-evaluate on every browser, or a mute after the source left forwarded sources stays INACTIVE.
+        this._onSignallingMuteChanged = this.onSignallingMuteChanged.bind(this);
+        this.track.on(JitsiTrackEvents.TRACK_MUTE_CHANGED, this._onSignallingMuteChanged);
 
         this._onForwardedSourcesChanged = this.onForwardedSourcesChanged.bind(this);
         this.conference.on(JitsiConferenceEvents.FORWARDED_SOURCES_CHANGED, this._onForwardedSourcesChanged);
@@ -315,7 +315,7 @@ export class TrackStreamingStatusImpl {
         this._onLastNValueChanged = this.figureOutStreamingStatus.bind(this);
         this.rtc.on(RTCEvents.LASTN_VALUE_CHANGED, this._onLastNValueChanged);
 
-        // On browsers where mute/unmute events are unreliable (Chrome >= M144, Firefox, Safari), use
+        // On browsers where mute/unmute events are unreliable (Chromium >= M144, Firefox, Safari), use
         // per-SSRC framesDecoded from the existing RTPStatsCollector polling cycle to detect frozen video.
         if (!browser.supportsVideoMuteOnConnInterrupted() && this.track.isVideoTrack()) {
             this._onConnectionStats = (_tpc: any, data: any) => this._handleFramesDecodedUpdate(data);
@@ -331,12 +331,13 @@ export class TrackStreamingStatusImpl {
             this.rtc.removeListener(RTCEvents.REMOTE_TRACK_MUTE, this._onTrackRtcMuted);
             this.rtc.removeListener(RTCEvents.REMOTE_TRACK_UNMUTE, this._onTrackRtcUnmuted);
 
-            this.track.off(JitsiTrackEvents.TRACK_MUTE_CHANGED, this._onSignallingMuteChanged);
             this.track.off(JitsiTrackEvents.TRACK_VIDEOTYPE_CHANGED, this._onTrackVideoTypeChanged);
         } else if (this.track.isVideoTrack()) {
             this.conference.statistics.removeConnectionStatsListener(this._onConnectionStats);
             this._statsTrackFrozen = false;
         }
+
+        this.track.off(JitsiTrackEvents.TRACK_MUTE_CHANGED, this._onSignallingMuteChanged);
 
         this.conference.off(JitsiConferenceEvents.FORWARDED_SOURCES_CHANGED, this._onForwardedSourcesChanged);
         this.conference.off(JitsiConferenceEvents.P2P_STATUS, this._onP2PStatus);
@@ -400,7 +401,7 @@ export class TrackStreamingStatusImpl {
      */
     isVideoTrackFrozen(): boolean {
         // Stats-based detection path: covers browsers where mute/unmute events are unreliable
-        // (Chrome >= M144, Firefox, Safari). Set/cleared by _handleFramesDecodedUpdate().
+        // (Chromium >= M144, Firefox, Safari). Set/cleared by _handleFramesDecodedUpdate().
         if (this._statsTrackFrozen) {
             return true;
         }
@@ -419,7 +420,7 @@ export class TrackStreamingStatusImpl {
     /**
      * Handles per-SSRC framesDecoded data from the CONNECTION_STATS event emitted by RTPStatsCollector.
      * Used as a freeze-detection fallback on browsers where MediaStreamTrack mute/unmute events are
-     * unreliable (Chrome >= M144, Firefox, Safari).
+     * unreliable (Chromium >= M144, Firefox, Safari).
      *
      * Detection logic: record the timestamp of the last framesDecoded change. If the counter stops moving
      * for longer than the configured frozen timeout, declare the track frozen. Clear the frozen state as

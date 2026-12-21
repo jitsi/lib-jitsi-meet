@@ -3,9 +3,9 @@ import { Strophe } from 'strophe.js';
 
 import { CONNECTION_REDIRECTED } from '../../JitsiConnectionEvents';
 import { XMPPEvents } from '../../service/xmpp/XMPPEvents';
-import { exists, findFirst, getAttribute } from '../util/XMLUtils';
+import { findFirst, getAttribute } from '../util/XMLUtils';
 
-import ChatRoom, { IChatRoomOptions } from './ChatRoom';
+import ChatRoom, { IChatRoomOptions, findInMucUser } from './ChatRoom';
 import { ConnectionPluginListenable } from './ConnectionPlugin';
 import XmppConnection from './XmppConnection';
 import XMPP from './xmpp';
@@ -126,8 +126,7 @@ export default class MucConnectionPlugin extends ConnectionPluginListenable {
         }
 
         // Parse status.
-        // Use *|xmlns to match xmlns attributes across any namespace (CSS Selectors Level 3)
-        if (exists(pres, ':scope>x[*|xmlns="http://jabber.org/protocol/muc#user"]>status[code="201"]')) {
+        if (findInMucUser(pres, ':scope>status[code="201"]')) {
             room.createNonAnonymousRoom();
         }
 

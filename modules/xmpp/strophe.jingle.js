@@ -436,6 +436,12 @@ export default class JingleConnectionPlugin extends ConnectionPlugin {
             }));
         }
 
+        // An answer without services (an empty <services/> from mod_external_services with nothing configured)
+        // must not replace the ICE servers from the config, otherwise P2P has no STUN server.
+        if (!iceservers.length) {
+            return false;
+        }
+
         const options = this.xmpp.options;
         const { iceServersOverride = [] } = options;
 

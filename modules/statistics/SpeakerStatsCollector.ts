@@ -42,10 +42,9 @@ export default class SpeakerStatsCollector {
     constructor(conference: JitsiConference) {
         this.stats = {
             dominantSpeakerId: null,
-            users: {
 
-                // userId: SpeakerStats
-            }
+            // userId: SpeakerStats. Without a prototype, an ID such as "constructor" does not find an inherited member.
+            users: Object.create(null)
         };
 
         const userId = conference.myUserId();

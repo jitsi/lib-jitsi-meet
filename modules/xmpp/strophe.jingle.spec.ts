@@ -105,3 +105,37 @@ describe('strophe.jingle onJingle', () => {
         });
     });
 });
+
+describe('strophe.jingle onReceiveStunAndTurnCredentials', () => {
+    const STUN = { urls: 'stun:meet-jit-si-turnrelay.jitsi.net:443' };
+    let iceConfig: any;
+    let plugin: any;
+
+    beforeEach(() => {
+        iceConfig = {
+            jvb: { iceServers: [] },
+            p2p: { iceServers: [ STUN ] }
+        };
+        plugin = new (JingleConnectionPlugin as any)({ options: {} }, { emit: () => {} }, iceConfig);
+    });
+
+    it('keeps the configured ICE servers when the extdisco answer has no services', () => {
+        const res = parse('<iq type="result" xmlns="jabber:client"><services xmlns="urn:xmpp:extdisco:2"/></iq>');
+
+        expect(plugin.onReceiveStunAndTurnCredentials(res)).toBe(false);
+        expect(iceConfig.p2p.iceServers).toEqual([ STUN ]);
+    });
+
+    it('keeps the configured ICE servers when the services list is empty', () => {
+        expect(plugin.onReceiveStunAndTurnCredentials({ services: [] })).toBe(false);
+        expect(iceConfig.p2p.iceServers).toEqual([ STUN ]);
+    });
+
+    it('uses the services from the extdisco answer', () => {
+        const res = parse('<iq type="result" xmlns="jabber:client"><services xmlns="urn:xmpp:extdisco:2">'
+            + '<service type="stun" host="stun.example.org" port="3478"/></services></iq>');
+
+        expect(plugin.onReceiveStunAndTurnCredentials(res)).toBe(true);
+        expect(iceConfig.p2p.iceServers).toEqual([ { urls: 'stun:stun.example.org:3478' } ]);
+    });
+});

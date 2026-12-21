@@ -733,6 +733,16 @@ export default class RTC extends Listenable {
     }
 
     /**
+     * Returns the number of bytes that are queued on the bridge channel and
+     * not transmitted yet.
+     *
+     * @returns {number} The buffered amount, or 0 if there is no bridge channel.
+     */
+    getBridgeChannelBufferedAmount() {
+        return this._channel ? this._channel.getBufferedAmount() : 0;
+    }
+
+    /**
      * Sends message via the bridge channel.
      * @param {string} to The id of the endpoint that should receive the
      *      message. If "" the message will be sent to all participants.

@@ -7,7 +7,6 @@ import { RTCEvents } from '../../service/RTC/RTCEvents';
 import {
     DEFAULT_LAST_N,
     LAST_N_UNLIMITED,
-    VIDEO_CODECS_BY_COMPLEXITY,
     VIDEO_QUALITY_LEVELS
 } from '../../service/RTC/StandardVideoQualitySettings';
 import { AnalyticsEvents } from '../../service/statistics/AnalyticsEvents';
@@ -318,7 +317,7 @@ export class QualityController {
     _maybeSwitchVideoCodec(trackId: number): boolean {
         const stats = this._encodeTimeStats.get(trackId);
         const { codec, encodeResolution, localTrack } = stats.get(stats.size() - 1);
-        const codecsByVideoType = VIDEO_CODECS_BY_COMPLEXITY[localTrack.getVideoType()];
+        const codecsByVideoType = this.codecController.getCodecsByComplexity(localTrack.getVideoType());
         const codecIndex = codecsByVideoType.findIndex(val => val === codec.toLowerCase());
 
         // Do nothing if the encoder is using the lowest complexity codec already.

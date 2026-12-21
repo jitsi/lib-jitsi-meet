@@ -31,6 +31,11 @@ import TraceablePeerConnection from './TraceablePeerConnection';
 const logger = getLogger('rtc:JitsiLocalTrack');
 
 export interface IStreamEffect {
+    /**
+     * Called when the effect is removed from the track: replaced, cleared, or the track is disposed. Unlike
+     * {@link stopEffect} it is not called on mute, so the effect can release what it keeps for a restart.
+     */
+    dispose?: () => void;
     isEnabled: (track: JitsiLocalTrack) => boolean;
     isMuted?: () => boolean;
     setMuted?: (muted: boolean) => void;
@@ -81,6 +86,7 @@ export interface IAudioConstraints {
  * One <tt>JitsiLocalTrack</tt> corresponds to one WebRTC MediaStreamTrack.
  */
 export default class JitsiLocalTrack extends JitsiTrack {
+    private _disposing: boolean;
     private _setEffectInProgress: boolean;
     private _constraints: ITrackConstraints;
     private _prevSetMuted: Promise<void>;
@@ -147,6 +153,7 @@ export default class JitsiLocalTrack extends JitsiTrack {
             mediaType,
             videoType);
 
+        this._disposing = false;
         this._setEffectInProgress = false;
         const effect = effects.find(e => e.isEnabled(this));
 
@@ -673,12 +680,23 @@ export default class JitsiLocalTrack extends JitsiTrack {
      * @returns {void}
      */
     private _switchStreamEffect(effect?: IStreamEffect): void {
-        if (this._streamEffect) {
+        const previousEffect = this._streamEffect;
+
+        if (previousEffect) {
             this._stopStreamEffect();
             this._streamEffect = undefined;
+
+            if (previousEffect !== effect) {
+                previousEffect.dispose?.();
+            }
         }
         if (effect) {
-            this._startStreamEffect(effect);
+            // dispose() was called while setEffect() was in progress.
+            if (this._disposing) {
+                effect.dispose?.();
+            } else {
+                this._startStreamEffect(effect);
+            }
         }
     }
 
@@ -693,6 +711,8 @@ export default class JitsiLocalTrack extends JitsiTrack {
         if (this.disposed) {
             return;
         }
+
+        this._disposing = true;
 
         // Remove the effect instead of stopping it so that the original stream is restored
         // on both the local track and on the peerconnection.
@@ -947,13 +967,20 @@ export default class JitsiLocalTrack extends JitsiTrack {
     }
 
     /**
-     * Sets the effect and switches between the modified stream and original one.
+     * Sets the effect and switches between the modified stream and original one. An effect set on a track that is
+     * being disposed, or already is, is not started but only disposed.
      *
      * @param {Object} effect - Represents the effect instance to be used.
      * @returns {Promise}
      */
     setEffect(effect?: IStreamEffect): Promise<void> {
         if (typeof this._streamEffect === 'undefined' && typeof effect === 'undefined') {
+            return Promise.resolve();
+        }
+
+        if (effect && this._disposing) {
+            effect.dispose?.();
+
             return Promise.resolve();
         }
 
@@ -968,7 +995,13 @@ export default class JitsiLocalTrack extends JitsiTrack {
         // In case we have an audio track that is being enhanced with an effect, we still want it to be applied,
         // even if the track is muted. Where as for video the actual track doesn't exists if it's muted.
         if (this.isMuted() && !this.isAudioTrack()) {
+            const previousEffect = this._streamEffect;
+
             this._streamEffect = effect;
+
+            if (previousEffect !== effect) {
+                previousEffect?.dispose?.();
+            }
 
             return Promise.resolve();
         }

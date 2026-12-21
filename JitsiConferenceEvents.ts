@@ -566,12 +566,6 @@ export enum JitsiConferenceEvents {
     VIDEO_CODEC_CHANGED = 'conference.videoCodecChanged',
 
     /**
-     * Indicates that video SIP GW state changed.
-     * @param {VideoSIPGWConstants} status.
-     */
-    VIDEO_SIP_GW_AVAILABILITY_CHANGED = 'conference.videoSIPGWAvailabilityChanged',
-
-    /**
      * Indicates that video SIP GW Session state changed.
      * @param {options} event - {
      *     {string} address,
