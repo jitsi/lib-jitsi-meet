@@ -224,6 +224,77 @@ describe('ChatRoom', () => {
             ]);
         });
 
+        describe('nick', () => {
+            /**
+             * Passes a presence with the given nick elements to the room.
+             *
+             * @param nicks - The nick elements of the presence.
+             */
+            function onPresenceWithNicks(nicks: string): void {
+                const presStr = '' +
+                    '<presence to="tojid" from="fromjid">' +
+                        '<x xmlns="http://jabber.org/protocol/muc#user">' +
+                            '<item jid="fulljid"/>' +
+                        '</x>' +
+                        nicks +
+                    '</presence>';
+
+                room.onPresence(new DOMParser().parseFromString(presStr, 'text/xml').documentElement);
+            }
+
+            /**
+             * Returns the nick of the MUC_MEMBER_JOINED event.
+             */
+            function joinedNick(): string | undefined {
+                const call = emitterSpy.calls.allArgs().find(args => args[0] === XMPPEvents.MUC_MEMBER_JOINED);
+
+                expect(call).toBeDefined();
+
+                return call[2];
+            }
+
+            /**
+             * Returns the display names of the DISPLAY_NAME_CHANGED events.
+             */
+            function displayNameChanges(): string[] {
+                return emitterSpy.calls.allArgs()
+                    .filter(args => args[0] === XMPPEvents.DISPLAY_NAME_CHANGED)
+                    .map(args => args[2]);
+            }
+
+            it('reads the nick in the nick namespace', () => {
+                onPresenceWithNicks('<nick xmlns="http://jabber.org/protocol/nick">Alice</nick>');
+
+                expect(joinedNick()).toBe('Alice');
+                expect(displayNameChanges()).toEqual([ 'Alice' ]);
+            });
+
+            it('reads only the first nick in the nick namespace', () => {
+                onPresenceWithNicks(
+                    '<nick xmlns="http://jabber.org/protocol/nick">Alice</nick>' +
+                    '<nick xmlns="http://jabber.org/protocol/nick">Second</nick>');
+
+                expect(joinedNick()).toBe('Alice');
+                expect(displayNameChanges()).toEqual([ 'Alice' ]);
+            });
+
+            it('ignores a nick in another namespace', () => {
+                onPresenceWithNicks('<nick xmlns="urn:example:nick">Second</nick>');
+
+                expect(joinedNick()).toBeUndefined();
+                expect(displayNameChanges()).toEqual([]);
+            });
+
+            it('reads the nick in the nick namespace after a nick in another namespace', () => {
+                onPresenceWithNicks(
+                    '<nick xmlns="http://jabber.org/protocol/nick">Alice</nick>' +
+                    '<nick xmlns="urn:example:nick">Second</nick>');
+
+                expect(joinedNick()).toBe('Alice');
+                expect(displayNameChanges()).toEqual([ 'Alice' ]);
+            });
+        });
+
         it('parses muc user item correctly', () => {
             const presStr = '' +
                 '<presence to="tojid" from="fromjid">' +

@@ -200,6 +200,11 @@ const IQ_TIMEOUT = 10000;
 const MUC_USER_NS = 'http://jabber.org/protocol/muc#user';
 
 /**
+ * The namespace of the nick (XEP-0172) that holds the display name of an occupant in its presence.
+ */
+const NICK_NS = 'http://jabber.org/protocol/nick';
+
+/**
  * The namespace of the display name that the server adds to chat messages.
  */
 const DISPLAY_NAME_NS = 'http://jitsi.org/protocol/display-name';
@@ -899,6 +904,14 @@ export default class ChatRoom extends Listenable {
 
         // The muc#user element is already read above, so it is not one of the nodes that are processed below.
         xElements.forEach(element => element.remove());
+
+        // The display name is the first nick element in the nick namespace. The nodes below are read by tag name
+        // only, so keep that element and remove the other nick elements.
+        const [ nickElement ] = getChildElementsByNamespace(pres, 'nick', NICK_NS);
+
+        Array.from(pres.children)
+            .filter(child => child.tagName === 'nick' && child !== nickElement)
+            .forEach(child => child.remove());
 
         const nodes: IPresenceNode[] = [];
 
