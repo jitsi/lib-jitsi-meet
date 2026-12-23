@@ -214,7 +214,7 @@ export class MLineWrap {
      * <tt>false</tt> otherwise.
      */
     containsAnySSRCGroups(): boolean {
-        return this._mLine.ssrcGroups !== undefined;
+        return !!this._mLine.ssrcGroups?.length;
     }
 
     /**
