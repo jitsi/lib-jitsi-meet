@@ -2027,11 +2027,12 @@ export default class ChatRoom extends Listenable {
             }
             this._resourceConstraintRetries++;
 
-            if (this._resourceConstraintRetries <= 3) {
+            if (this._resourceConstraintRetries <= 8) {
                 const retryDelay = getJitterDelay(
                     /* retry */ this._resourceConstraintRetries,
                     /* minDelay */ 500,
-                    1.5);
+                    /* base */ 2,
+                    /* maxDelay */ 30000);
 
                 logger.warn(`Join rejected with wait/resource-constraint, retrying in ${retryDelay}ms`, pres);
                 clearTimeout(this._resourceConstraintRetryTimeout);
