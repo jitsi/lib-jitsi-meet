@@ -454,6 +454,19 @@ describe('JitsiConference', () => {
             });
         });
 
+        it('announces the removal of a track that was remapped to an agent, once', () => {
+            const track = addAudioTrack('aaaaaaaa', 'aaaaaaaa-a0');
+            const removed = jasmine.createSpy('removed');
+
+            conference.getParticipants = () => [];
+            remap(track, 'agent-0dae1739', 'agent-0dae1739-a0');
+            conference.eventEmitter.on(JitsiConferenceEvents.TRACK_REMOVED, removed);
+            conference.onRemoteTrackRemoved(track);
+            conference.onRemoteTrackRemoved(track);
+
+            expect(removed.calls.allArgs()).toEqual([ [ track ] ]);
+        });
+
         it('relays no audio level from a translation the track was remapped to', () => {
             const track = addAudioTrack('aaaaaaaa', 'aaaaaaaa-a0');
 
