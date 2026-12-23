@@ -1656,6 +1656,86 @@ describe('ChatRoom', () => {
         });
     });
 
+    describe('onPresenceError - resource constraint wait', () => {
+        const ROOM_JID = 'someroom@muc.example.com';
+        const OCCUPANT_JID = `${ROOM_JID}/me`;
+        let room: ChatRoom;
+        let emitterSpy: jasmine.Spy;
+        let joinSpy: jasmine.Spy;
+
+        const waitResourceConstraintPresence = () => {
+            const presStr = ''
+                + `<presence to="user@example.com/res" from="${OCCUPANT_JID}" type="error">`
+                    + '<error type="wait" by="muc.example.com">'
+                        + '<resource-constraint xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/>'
+                        + '<text xmlns="urn:ietf:params:xml:ns:xmpp-stanzas">Join queue is full</text>'
+                    + '</error>'
+                + '</presence>';
+
+            return new DOMParser().parseFromString(presStr, 'text/xml').documentElement;
+        };
+
+        beforeEach(() => {
+            jasmine.clock().install();
+            const xmpp = {
+                moderator: new Moderator({
+                    options: {}
+                } as any),
+                options: { hosts: {} },
+                addListener: () => {}, // eslint-disable-line no-empty-function
+                removeListener: () => {} // eslint-disable-line no-empty-function
+            };
+            const connection = {
+                emuc: {
+                    doLeave: () => {} // eslint-disable-line no-empty-function
+                }
+            };
+
+            room = new ChatRoom(
+                connection as unknown as XmppConnection,
+                ROOM_JID,
+                'password',
+                xmpp as any,
+                {} /* options */);
+            room.myroomjid = OCCUPANT_JID;
+            emitterSpy = spyOn(room.eventEmitter, 'emit');
+            joinSpy = spyOn(room, 'join');
+        });
+
+        afterEach(() => {
+            jasmine.clock().uninstall();
+        });
+
+        it('retries join up to 3 times with backoff and then emits ROOM_CONNECT_ERROR', () => {
+            for (let i = 1; i <= 3; i++) {
+                room.onPresenceError(waitResourceConstraintPresence(), OCCUPANT_JID);
+                expect(emitterSpy).not.toHaveBeenCalled();
+
+                jasmine.clock().tick(10000);
+                expect(joinSpy).toHaveBeenCalledTimes(i);
+                expect(joinSpy).toHaveBeenCalledWith('password', false);
+            }
+
+            // 4th error exhausts retries and surfaces ROOM_CONNECT_ERROR.
+            room.onPresenceError(waitResourceConstraintPresence(), OCCUPANT_JID);
+            jasmine.clock().tick(10000);
+
+            expect(joinSpy).toHaveBeenCalledTimes(3);
+            expect(emitterSpy).toHaveBeenCalledWith(XMPPEvents.ROOM_CONNECT_ERROR);
+            expect(emitterSpy).not.toHaveBeenCalledWith(XMPPEvents.ROOM_TIME_LIMIT_ERROR);
+        });
+
+        it('cancels a pending retry if leave is called', () => {
+            room.onPresenceError(waitResourceConstraintPresence(), OCCUPANT_JID);
+            room.leave();
+
+            jasmine.clock().tick(10000);
+
+            expect(joinSpy).not.toHaveBeenCalled();
+            expect(emitterSpy).not.toHaveBeenCalled();
+        });
+    });
+
     describe('onMessage - json-message sender identity', () => {
         const ROOM_JID = 'someroom@muc.example.com';
         const OCCUPANT_JID = `${ROOM_JID}/abc123`;
