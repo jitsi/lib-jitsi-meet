@@ -328,6 +328,11 @@ export default class JitsiConference extends Listenable {
     private _remoteTrackRelays = new WeakMap<JitsiRemoteTrack, () => void>();
 
     /**
+     * The remote tracks of bridge-injected sources with no participant to list them, e.g. a voice agent's.
+     */
+    private _syntheticTracks = new WeakSet<JitsiRemoteTrack>();
+
+    /**
      * The default language remote audio is translated into for every speaker, or null when off.
      * Per-participant overrides in {@link _participantTranslationLanguages} take precedence over this.
      */
@@ -4464,6 +4469,8 @@ export default class JitsiConference extends Listenable {
         // Add track to JitsiParticipant.
         if (participant) {
             participant._tracks.push(track);
+        } else if (this._signalingLayer.isSyntheticSource(track.getSourceName())) {
+            this._syntheticTracks.add(track);
         } else {
             logger.info(`Source signaling received before presence for ${id}`);
         }
@@ -4567,21 +4574,19 @@ export default class JitsiConference extends Listenable {
      * @internal
      */
     onRemoteTrackRemoved(removedTrack: JitsiRemoteTrack): void {
-        this.getParticipants().forEach(participant => {
-            const tracks = participant.getTracks();
+        // The removal is reported more than once when a session ends, so only a track which is still listed counts.
+        let isListed = this._syntheticTracks.delete(removedTrack);
 
-            for (let i = 0; i < tracks.length; i++) {
-                if (tracks[i] === removedTrack) {
-                    // Since the tracks have been compared and are
-                    // considered equal the result of splice can be ignored.
-                    participant._tracks.splice(i, 1);
+        for (const participant of this.getParticipants()) {
+            const index = participant._tracks.indexOf(removedTrack);
 
-                    this.eventEmitter.emit(JitsiConferenceEvents.TRACK_REMOVED, removedTrack);
-
-                    break;
-                }
+            if (index !== -1) {
+                participant._tracks.splice(index, 1);
+                isListed = true;
             }
-        }, this);
+        }
+
+        isListed && this.eventEmitter.emit(JitsiConferenceEvents.TRACK_REMOVED, removedTrack);
     }
 
     /**
