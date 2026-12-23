@@ -4,6 +4,7 @@ import { JitsiConferenceErrors } from './JitsiConferenceErrors';
 import { JitsiConferenceEvents } from './JitsiConferenceEvents';
 import JitsiConferenceEventManager from './JitsiConferenceEventManager';
 import JitsiConnection from './JitsiConnection';
+import JitsiParticipant from './JitsiParticipant';
 import { JitsiTrackEvents } from './JitsiTrackEvents';
 import JitsiRemoteTrack from './modules/RTC/JitsiRemoteTrack';
 import { P2PFallbackReason } from './modules/qualitycontrol/QualityController';
@@ -385,6 +386,7 @@ describe('JitsiConference', () => {
             // The real prototype with only the members the relays and the TRACK_OWNER_SET handler use.
             conference = Object.assign(Object.create(JitsiConference.prototype), {
                 _remoteTrackRelays: new WeakMap(),
+                _syntheticTracks: new WeakSet(),
                 _signalingLayer: signalingLayer,
                 eventEmitter: new EventEmitter(),
                 getActivePeerConnection: () => activeTPC,
@@ -450,6 +452,19 @@ describe('JitsiConference', () => {
 
                 expect(levels.calls.allArgs()).toEqual([ [ 'bbbbbbbb', 0.4 ] ]);
             });
+        });
+
+        it('announces the removal of a track that was remapped to an agent, once', () => {
+            const track = addAudioTrack('aaaaaaaa', 'aaaaaaaa-a0');
+            const removed = jasmine.createSpy('removed');
+
+            conference.getParticipants = () => [];
+            remap(track, 'agent-0dae1739', 'agent-0dae1739-a0');
+            conference.eventEmitter.on(JitsiConferenceEvents.TRACK_REMOVED, removed);
+            conference.onRemoteTrackRemoved(track);
+            conference.onRemoteTrackRemoved(track);
+
+            expect(removed.calls.allArgs()).toEqual([ [ track ] ]);
         });
 
         it('relays no audio level from a translation the track was remapped to', () => {
@@ -1395,6 +1410,7 @@ describe('JitsiConference', () => {
             // so bridge-channel events can be simulated.
             conference = Object.create(JitsiConference.prototype);
             conference._remoteTrackRelays = new WeakMap();
+            conference._syntheticTracks = new WeakSet();
             conference._signalingLayer = new SignalingLayerImpl();
             conference.eventEmitter = { emit: (...args: any[]) => emitted.push(args) };
             conference.getParticipantById = () => undefined;
@@ -1500,6 +1516,69 @@ describe('JitsiConference', () => {
 
                 conference.onRemoteTrackAdded(regular);
                 expect(relayedFrom(regular)).toEqual([ regular, 'abcdef12' ]);
+            });
+        });
+
+        describe('onRemoteTrackRemoved', () => {
+            const removed = () => payloadsOf(JitsiConferenceEvents.TRACK_REMOVED);
+            let participants: JitsiParticipant[];
+
+            // A participant with the given tracks.
+            const participantWith = (...tracks: ReturnType<typeof remoteTrack>[]) => {
+                const participant = new JitsiParticipant('room@conference.example.com/abcdef12', conference, 'Alice', false);
+
+                participant._tracks.push(...tracks as any);
+
+                return participant;
+            };
+
+            beforeEach(() => {
+                participants = [];
+                conference.getParticipants = () => participants;
+            });
+
+            it('announces the removed track of an agent, which has no participant, once', () => {
+                conference._signalingLayer.setSyntheticSourceKind('agent-0dae1739-a0', 'agent');
+                const track = remoteTrack('agent-0dae1739-a0');
+
+                participants.push(participantWith(remoteTrack('abcdef12-a0')));
+                conference.onRemoteTrackAdded(track);
+                conference.onRemoteTrackRemoved(track);
+
+                // The end of a session is reported by the session and by its peer connection.
+                conference.onRemoteTrackRemoved(track);
+
+                expect(removed()).toEqual([ track ]);
+                expect(participants[0].getTracks().length).toBe(1);
+            });
+
+            it('announces the track of an agent again when it is added back', () => {
+                const track = remoteTrack('agent-0dae1739-a0');
+
+                conference.onRemoteTrackAdded(track);
+                conference.onRemoteTrackRemoved(track);
+                conference.onRemoteTrackAdded(track);
+                conference.onRemoteTrackRemoved(track);
+
+                expect(removed()).toEqual([ track, track ]);
+            });
+
+            it('takes the removed track off its participant and announces it once', () => {
+                const track = remoteTrack('abcdef12-a0');
+                const other = remoteTrack('abcdef12-v0');
+
+                participants.push(participantWith(), participantWith(track, other));
+                conference.onRemoteTrackRemoved(track);
+                conference.onRemoteTrackRemoved(track);
+
+                expect(removed()).toEqual([ track ]);
+                expect(participants[1].getTracks()).toEqual([ other ] as any);
+            });
+
+            it('does not announce the track of a participant who has left again', () => {
+                conference.onRemoteTrackRemoved(remoteTrack('abcdef12-a0'));
+
+                expect(removed()).toEqual([]);
             });
         });
     });
