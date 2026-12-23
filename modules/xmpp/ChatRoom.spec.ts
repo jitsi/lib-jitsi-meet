@@ -1706,21 +1706,23 @@ describe('ChatRoom', () => {
             jasmine.clock().uninstall();
         });
 
-        it('retries join up to 3 times with backoff and then emits ROOM_CONNECT_ERROR', () => {
-            for (let i = 1; i <= 3; i++) {
+        it('retries join up to 8 times with backoff capped at 30s and then emits ROOM_CONNECT_ERROR', () => {
+            spyOn(Math, 'random').and.returnValue(0.9999);
+
+            for (let i = 1; i <= 8; i++) {
                 room.onPresenceError(waitResourceConstraintPresence(), OCCUPANT_JID);
                 expect(emitterSpy).not.toHaveBeenCalled();
 
-                jasmine.clock().tick(10000);
+                jasmine.clock().tick(30000);
                 expect(joinSpy).toHaveBeenCalledTimes(i);
                 expect(joinSpy).toHaveBeenCalledWith('password', false);
             }
 
-            // 4th error exhausts retries and surfaces ROOM_CONNECT_ERROR.
+            // 9th error exhausts retries and surfaces ROOM_CONNECT_ERROR.
             room.onPresenceError(waitResourceConstraintPresence(), OCCUPANT_JID);
-            jasmine.clock().tick(10000);
+            jasmine.clock().tick(30000);
 
-            expect(joinSpy).toHaveBeenCalledTimes(3);
+            expect(joinSpy).toHaveBeenCalledTimes(8);
             expect(emitterSpy).toHaveBeenCalledWith(XMPPEvents.ROOM_CONNECT_ERROR);
             expect(emitterSpy).not.toHaveBeenCalledWith(XMPPEvents.ROOM_TIME_LIMIT_ERROR);
         });
@@ -1729,7 +1731,7 @@ describe('ChatRoom', () => {
             room.onPresenceError(waitResourceConstraintPresence(), OCCUPANT_JID);
             room.leave();
 
-            jasmine.clock().tick(10000);
+            jasmine.clock().tick(30000);
 
             expect(joinSpy).not.toHaveBeenCalled();
             expect(emitterSpy).not.toHaveBeenCalled();
