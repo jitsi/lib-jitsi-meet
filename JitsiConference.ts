@@ -328,7 +328,7 @@ export default class JitsiConference extends Listenable {
     private _remoteTrackRelays = new WeakMap<JitsiRemoteTrack, () => void>();
 
     /**
-     * The remote tracks of bridge-injected sources with no participant to list them, e.g. a voice agent's.
+     * The remote tracks of bridge-injected sources. A voice agent has no participant to list its track.
      */
     private _syntheticTracks = new WeakSet<JitsiRemoteTrack>();
 
@@ -4469,8 +4469,6 @@ export default class JitsiConference extends Listenable {
         // Add track to JitsiParticipant.
         if (participant) {
             participant._tracks.push(track);
-        } else if (this._signalingLayer.isSyntheticSource(track.getSourceName())) {
-            this._syntheticTracks.add(track);
         } else {
             logger.info(`Source signaling received before presence for ${id}`);
         }
@@ -4484,7 +4482,7 @@ export default class JitsiConference extends Listenable {
      * replacing any attached before. With SSRC rewriting a track is reused for other sources, so the owner and
      * whether the source is a translation are read when each event fires, not when the track was first added.
      * Called again on every remap, which also restores the relays for an application that strips the track's
-     * listeners when it handles TRACK_REMOVED.
+     * listeners when it handles TRACK_REMOVED, and lists a track that was remapped to a bridge-injected source.
      *
      * @param {JitsiRemoteTrack} track - The remote track.
      * @returns {void}
@@ -4492,6 +4490,7 @@ export default class JitsiConference extends Listenable {
      */
     attachRemoteTrackRelays(track: JitsiRemoteTrack): void {
         this._remoteTrackRelays.get(track)?.();
+        this._signalingLayer.isSyntheticSource(track.getSourceName()) && this._syntheticTracks.add(track);
 
         const emitter = this.eventEmitter;
         const isTranslated = (): boolean => {
