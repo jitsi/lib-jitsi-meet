@@ -39,10 +39,45 @@ class RTCStats {
     private _initialized: boolean = false;
     // Allow pre-connection events until the first configuration is available.
     private _isStatsCollectionAllowed = true;
+    // Tracks one-time configuration across collector teardown and recreation.
+    private _isLogCollectorInitialized = false;
+    private _maxLogEntryLength?: number;
     private _pendingStatsEntries: IPendingStatsEntry[] = [];
     private _startedWithNewConnection: boolean = true;
     private _trace: any = null;
     public events: EventEmitter = new EventEmitter();
+
+    /**
+     * Unregister the transport and discard its queued logs without flushing them.
+     */
+    private _destroyLogCollector(): void {
+        const collector = this._defaultLogCollector;
+
+        if (!collector) {
+            return;
+        }
+
+        Logger.removeGlobalTransport(collector);
+        // @jitsi/logger 2.1.1 stop() tries to flush and leaves the scheduled timeout running.
+        window.clearTimeout(collector.storeLogsIntervalID);
+        this._defaultLogCollector = null;
+    }
+
+    /**
+     * Only collect logs if the client requested them and the current configuration allows it.
+     */
+    private _startLogCollector(): void {
+        if (!this._isLogCollectorInitialized || !this._isStatsCollectionAllowed || this._defaultLogCollector) {
+            return;
+        }
+
+        this._defaultLogCollector = new Logger.LogCollector(new DefaultLogStorage(this), {
+            maxEntryLength: this._maxLogEntryLength
+        });
+
+        this._defaultLogCollector.start();
+        Logger.addGlobalTransport(this._defaultLogCollector);
+    }
 
     /**
      * Discard pending entries and stop accepting new ones until collection is enabled again.
@@ -51,6 +86,7 @@ class RTCStats {
         this._isStatsCollectionAllowed = false;
         this._pendingStatsEntries = [];
         this._startedWithNewConnection = false;
+        this._destroyLogCollector();
         this.reset();
     }
 
@@ -88,6 +124,7 @@ class RTCStats {
         }
 
         this._isStatsCollectionAllowed = true;
+        this._startLogCollector();
 
         // If rtcstats already initialized, do nothing.
         // Calling rtcsatsInit multiple times will cause the global objects to be rewritten multiple times,
@@ -183,6 +220,7 @@ class RTCStats {
         }
 
         this._isStatsCollectionAllowed = true;
+        this._startLogCollector();
 
         // When the conference is joined, we need to initialize the trace module with the new conference's config.
         // The trace module will then connect to the rtcstats server and send the identity data.
@@ -340,16 +378,16 @@ class RTCStats {
     }
 
     /**
-     * Creates a new log collector with the default log storage.
+     * Configure log collection once for the lifetime of the app.
      */
-    getDefaultLogCollector(maxEntryLength: number = 10000): void {
-        if (!this._defaultLogCollector) {
-            // If undefined is passed  as maxEntryLength LogCollector will default to 10000 bytes
-            this._defaultLogCollector = new Logger.LogCollector(new DefaultLogStorage(this), { maxEntryLength });
-            this._defaultLogCollector.start();
+    initLogCollection(maxEntryLength?: number): void {
+        if (this._isLogCollectorInitialized) {
+            return;
         }
 
-        return this._defaultLogCollector;
+        this._isLogCollectorInitialized = true;
+        this._maxLogEntryLength = maxEntryLength;
+        this._startLogCollector();
     }
 }
 

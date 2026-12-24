@@ -1,4 +1,3 @@
-import RTCStats from './RTCStats';
 import { RTCStatsEvents } from './RTCStatsEvents';
 
 /**
@@ -35,6 +34,6 @@ export default class DefaultLogStorage {
      * @returns {void}
      */
     storeLogs(logEntries: Array<string | any>) {
-        RTCStats.sendStatsEntry(RTCStatsEvents.LOG_EVENT, null, logEntries);
+        this.rtcStats.sendStatsEntry(RTCStatsEvents.LOG_EVENT, null, logEntries);
     }
 }
