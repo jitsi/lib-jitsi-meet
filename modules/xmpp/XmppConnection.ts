@@ -76,6 +76,7 @@ interface IXmppConnectionOptions {
     enableWebsocketResume?: boolean;
     serviceUrl: string;
     shard?: string;
+    tokenForHeader?: string;
     websocketKeepAlive?: number;
     websocketKeepAliveUrl?: string;
     xmppPing?: IXmppPingOptions;
@@ -172,6 +173,8 @@ export default class XmppConnection extends Listenable {
      * @param {String} options.serviceUrl - The BOSH or WebSocket service URL.
      * @param {String} options.shard - The BOSH or WebSocket is connecting to this shard.
      * Useful for detecting when shard changes.
+     * @param {String} [options.tokenForHeader] - The JWT token to send in a header. Not set when there is no token or
+     * when {@link options.serviceUrl} includes it.
      * @param {String} [options.enableWebsocketResume=true] - True/false to control the stream resumption functionality.
      * It will enable automatically by default if supported by the XMPP server.
      * @param {Number} [options.websocketKeepAlive=60000] - The websocket keep alive interval.
@@ -181,7 +184,7 @@ export default class XmppConnection extends Listenable {
      * if missing the serviceUrl url will be used.
      * @param {Object} [options.xmppPing] - The xmpp ping settings.
      */
-    constructor({ enableWebsocketResume, websocketKeepAlive, websocketKeepAliveUrl, serviceUrl, shard, xmppPing }: IXmppConnectionOptions) {
+    constructor({ enableWebsocketResume, websocketKeepAlive, websocketKeepAliveUrl, serviceUrl, shard, tokenForHeader, xmppPing }: IXmppConnectionOptions) {
         super();
         this._options = {
             enableWebsocketResume: typeof enableWebsocketResume === 'undefined' ? true : enableWebsocketResume,
@@ -205,6 +208,10 @@ export default class XmppConnection extends Listenable {
             Strophe.SASLSHA1
         ]);
         this._usesWebsocket = serviceUrl.startsWith('ws:') || serviceUrl.startsWith('wss:');
+
+        if (tokenForHeader) {
+            this._setTokenForHeader(tokenForHeader);
+        }
 
         // The default maxRetries is 5, which is too long.
         this._stropheConn.maxRetries = 3;
@@ -872,12 +879,35 @@ export default class XmppConnection extends Listenable {
     }
 
     /**
-     * This method allows renewal of the tokens if they are expiring. The token is included in the service URL.
+     * Sets the token that Strophe sends in a header. Browsers cannot set the Authorization header on a WebSocket, so
+     * there the token is offered as a subprotocol. Strophe reads these options on every WebSocket connect and on every
+     * BOSH request.
      *
-     * @param {string} serviceUrl - The new service URL to connect to, if needed.
+     * @param {string} token - The JWT token.
+     * @private
+     * @returns {void}
      */
-    refreshToken(serviceUrl: string): Promise<void> {
+    _setTokenForHeader(token: string): void {
+        if (this._usesWebsocket) {
+            this._stropheConn.options.subprotocols = [ `jwt.${token}` ];
+        } else {
+            this._stropheConn.options.customHeaders = { Authorization: `Bearer ${token}` };
+        }
+    }
+
+    /**
+     * This method allows renewal of the tokens if they are expiring.
+     *
+     * @param {string} serviceUrl - The new service URL to connect to, if needed. It includes the token, unless
+     * tokenForHeader is set.
+     * @param {string} [tokenForHeader] - The new token, if it is sent in a header.
+     */
+    refreshToken(serviceUrl: string, tokenForHeader?: string): Promise<void> {
         this._stropheConn.service = serviceUrl;
+
+        if (tokenForHeader) {
+            this._setTokenForHeader(tokenForHeader);
+        }
 
         return new Promise((resolve, reject) => {
             let timeoutId: ReturnType<typeof setTimeout> = undefined;

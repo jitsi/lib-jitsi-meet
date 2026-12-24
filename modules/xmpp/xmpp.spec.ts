@@ -95,6 +95,93 @@ describe('XMPP', () => {
         });
     });
 
+    describe('token', () => {
+        const wsUrl = 'wss://localhost/xmpp-websocket?room=test';
+        const boshUrl = 'https://localhost/http-bind?room=test';
+
+        /**
+         * Creates an XMPP instance with a token.
+         *
+         * @param {string} serviceUrl - The XMPP service URL.
+         * @param {boolean} [tokenInHeader] - Whether to send the token in a header.
+         * @returns {XMPP}
+         */
+        function createXMPPWithToken(serviceUrl: string, tokenInHeader?: boolean): XMPP {
+            return new XMPP({
+                hosts: {
+                    domain: 'localhost'
+                },
+                serviceUrl,
+                tokenInHeader
+            } as any, 'a.b.c');
+        }
+
+        /**
+         * Refreshes the token without waiting for the connection to be resumed.
+         *
+         * @param {XMPP} xmpp - The XMPP instance.
+         * @param {string} token - The new token.
+         * @returns {void}
+         */
+        function refreshToken(xmpp: XMPP, token: string): void {
+            spyOn((xmpp.connection._stropheConn as any).streamManagement, '_interceptDoDisconnect');
+            xmpp.refreshToken(token).catch(() => { /* Nothing resumes the connection here. */ });
+        }
+
+        it('is in the service URL by default', () => {
+            const { connection } = createXMPPWithToken(wsUrl);
+
+            expect(connection.service).toBe(`${wsUrl}&token=a.b.c`);
+            expect(connection.options.subprotocols).toBeUndefined();
+            expect(connection.options.customHeaders).toBeUndefined();
+        });
+
+        it('stays in the service URL on refresh by default', () => {
+            const xmpp = createXMPPWithToken(wsUrl);
+
+            refreshToken(xmpp, 'd.e.f');
+
+            expect(xmpp.connection.service).toBe(`${wsUrl}&token=d.e.f`);
+            expect(xmpp.connection.options.subprotocols).toBeUndefined();
+        });
+
+        it('is a WebSocket subprotocol when tokenInHeader is set', () => {
+            const { connection } = createXMPPWithToken(wsUrl, true);
+
+            expect(connection.service).toBe(wsUrl);
+            expect(connection.options.subprotocols).toEqual([ 'jwt.a.b.c' ]);
+        });
+
+        it('is in the Authorization header for BOSH when tokenInHeader is set', () => {
+            const { connection } = createXMPPWithToken(boshUrl, true);
+
+            expect(connection.service).toBe(boshUrl);
+            expect(connection.options.customHeaders).toEqual({ Authorization: 'Bearer a.b.c' });
+        });
+
+        it('is replaced in the subprotocol on refresh when tokenInHeader is set', () => {
+            const xmpp = createXMPPWithToken(wsUrl, true);
+
+            refreshToken(xmpp, 'd.e.f');
+
+            expect(xmpp.connection.service).toBe(wsUrl);
+            expect(xmpp.connection.options.subprotocols).toEqual([ 'jwt.d.e.f' ]);
+        });
+
+        it('sends no header when there is no token', () => {
+            const { connection } = new XMPP({
+                hosts: {
+                    domain: 'localhost'
+                },
+                serviceUrl: wsUrl,
+                tokenInHeader: true
+            } as any);
+
+            expect(connection.service).toBe(wsUrl);
+            expect(connection.options.subprotocols).toBeUndefined();
+        });
+    });
+
     describe('server features', () => {
         const POLLS_CLOSE = 'http://jitsi.org/protocol/polls#close';
         const SINGLE_ANSWER = 'http://jitsi.org/protocol/polls#single_answer';
