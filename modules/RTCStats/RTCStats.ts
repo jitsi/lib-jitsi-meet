@@ -16,8 +16,7 @@ import { ITraceOptions } from './interfaces';
 const logger = getLogger('analytics:RTCStats');
 
 /**
- * Cap on stats entries buffered while the trace module is not connected. Bounds memory when a client
- * never connects the trace (e.g. rtcstats disabled); pre-connect entries are rare so this is ample.
+ * Limit memory used by early stats entries if the client never connects the trace.
  */
 const MAX_PENDING_STATS_ENTRIES = 100;
 
@@ -38,10 +37,22 @@ interface IPendingStatsEntry {
 class RTCStats {
     private _defaultLogCollector: any = null;
     private _initialized: boolean = false;
+    // Allow pre-connection events until the first configuration is available.
+    private _isStatsCollectionAllowed = true;
     private _pendingStatsEntries: IPendingStatsEntry[] = [];
     private _startedWithNewConnection: boolean = true;
     private _trace: any = null;
     public events: EventEmitter = new EventEmitter();
+
+    /**
+     * Discard pending entries and stop accepting new ones until collection is enabled again.
+     */
+    private _stopStatsCollection(): void {
+        this._isStatsCollectionAllowed = false;
+        this._pendingStatsEntries = [];
+        this._startedWithNewConnection = false;
+        this.reset();
+    }
 
     isTraceAvailable(): boolean {
         return this._trace !== null;
@@ -70,7 +81,13 @@ class RTCStats {
 
         // Even though we have options being passed to init we need to recheck it as some client (react-native)
         // don't always re-initialize the module and could create multiple connections with different options.
-        if (!rtcstatsEnabled) return;
+        if (!rtcstatsEnabled) {
+            this._stopStatsCollection();
+
+            return;
+        }
+
+        this._isStatsCollectionAllowed = true;
 
         // If rtcstats already initialized, do nothing.
         // Calling rtcsatsInit multiple times will cause the global objects to be rewritten multiple times,
@@ -153,6 +170,8 @@ class RTCStats {
 
         // The new conference config might have rtcstats disabled, so we need to check again.
         if (!rtcstatsEnabled) {
+            this._stopStatsCollection();
+
             return;
         }
 
@@ -162,6 +181,8 @@ class RTCStats {
 
             return;
         }
+
+        this._isStatsCollectionAllowed = true;
 
         // When the conference is joined, we need to initialize the trace module with the new conference's config.
         // The trace module will then connect to the rtcstats server and send the identity data.
@@ -300,6 +321,10 @@ class RTCStats {
      * @returns {void}
      */
     sendStatsEntry(statsType: RTCStatsEvents, pcId?: Optional<string>, data?: Optional<any>): void {
+        if (!this._isStatsCollectionAllowed) {
+            return;
+        }
+
         if (this._trace) {
             this._trace.statsEntry(statsType, pcId, data);
 
