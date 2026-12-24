@@ -181,6 +181,12 @@ describe('XMPP', () => {
             expect(connection.options.subprotocols).toEqual([ 'jwt.a%3D.b%3D%3D.c%3D' ]);
         });
 
+        it('has no surrounding whitespace in the subprotocol', () => {
+            const { connection } = createXMPPWithToken(wsUrl, true, ' a.b.c\n');
+
+            expect(connection.options.subprotocols).toEqual([ 'jwt.a.b.c' ]);
+        });
+
         it('has its padding encoded in the subprotocol on refresh', () => {
             const xmpp = createXMPPWithToken(wsUrl, true);
 
