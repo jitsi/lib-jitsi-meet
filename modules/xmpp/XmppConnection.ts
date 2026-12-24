@@ -889,7 +889,8 @@ export default class XmppConnection extends Listenable {
      */
     _setTokenForHeader(token: string): void {
         if (this._usesWebsocket) {
-            this._stropheConn.options.subprotocols = [ `jwt.${token}` ];
+            // Some tokens have base64 padding, but "=" is not allowed in a subprotocol. The server decodes it.
+            this._stropheConn.options.subprotocols = [ `jwt.${token.replace(/=/g, '%3D')}` ];
         } else {
             this._stropheConn.options.customHeaders = { Authorization: `Bearer ${token}` };
         }

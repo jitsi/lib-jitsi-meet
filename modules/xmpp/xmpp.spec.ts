@@ -104,16 +104,17 @@ describe('XMPP', () => {
          *
          * @param {string} serviceUrl - The XMPP service URL.
          * @param {boolean} [tokenInHeader] - Whether to send the token in a header.
+         * @param {string} [token] - The token.
          * @returns {XMPP}
          */
-        function createXMPPWithToken(serviceUrl: string, tokenInHeader?: boolean): XMPP {
+        function createXMPPWithToken(serviceUrl: string, tokenInHeader?: boolean, token = 'a.b.c'): XMPP {
             return new XMPP({
                 hosts: {
                     domain: 'localhost'
                 },
                 serviceUrl,
                 tokenInHeader
-            } as any, 'a.b.c');
+            } as any, token);
         }
 
         /**
@@ -166,6 +167,32 @@ describe('XMPP', () => {
 
             expect(xmpp.connection.service).toBe(wsUrl);
             expect(xmpp.connection.options.subprotocols).toEqual([ 'jwt.d.e.f' ]);
+        });
+
+        it('has its padding encoded in the subprotocol', () => {
+            const { connection } = createXMPPWithToken(wsUrl, true, 'a=.b==.c=');
+
+            expect(connection.options.subprotocols).toEqual([ 'jwt.a%3D.b%3D%3D.c%3D' ]);
+        });
+
+        it('is not encoded twice in the subprotocol', () => {
+            const { connection } = createXMPPWithToken(wsUrl, true, 'a%3D.b%3D%3D.c%3D');
+
+            expect(connection.options.subprotocols).toEqual([ 'jwt.a%3D.b%3D%3D.c%3D' ]);
+        });
+
+        it('has its padding encoded in the subprotocol on refresh', () => {
+            const xmpp = createXMPPWithToken(wsUrl, true);
+
+            refreshToken(xmpp, 'd=.e==.f=');
+
+            expect(xmpp.connection.options.subprotocols).toEqual([ 'jwt.d%3D.e%3D%3D.f%3D' ]);
+        });
+
+        it('keeps its padding in the Authorization header', () => {
+            const { connection } = createXMPPWithToken(boshUrl, true, 'a=.b==.c=');
+
+            expect(connection.options.customHeaders).toEqual({ Authorization: 'Bearer a=.b==.c=' });
         });
 
         it('sends no header when there is no token', () => {
