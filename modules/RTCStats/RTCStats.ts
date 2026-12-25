@@ -188,10 +188,11 @@ class RTCStats {
             _statsCurrentId: displayName = ''
         } = conference;
 
+        const connectionAnalytics = conference.connection?.options?.analytics;
         const {
             analytics: {
                 rtcstatsEnabled = false,
-                rtcstatsEndpoint: endpoint = ''
+                rtcstatsEndpoint: endpoint = connectionAnalytics?.rtcstatsEndpoint ?? ''
             } = {}
         } = confConfig;
 
