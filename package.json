@@ -28,7 +28,7 @@
     "jwt-decode": "4.0.0",
     "lodash-es": "4.18.1",
     "sdp-transform": "2.3.0",
-    "strophe.js": "https://github.com/jitsi/strophejs/releases/download/v1.5-jitsi-3/strophe.js-1.5.0.tgz",
+    "strophe.js": "https://github.com/jitsi/strophejs/releases/download/v1.5-jitsi-4/strophe.js-1.5.0.tgz",
     "uuid": "14.0.0",
     "webrtc-adapter": "8.1.1"
   },
