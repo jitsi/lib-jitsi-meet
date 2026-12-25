@@ -628,6 +628,7 @@ describe('JingleSessionPC', () => {
             session.modificationQueue = {
                 clear: () => { /* no-op */ },
                 push: (task: (done: () => void) => void) => task(() => { /* no-op */ }),
+                resume: () => { /* no-op */ },
                 shutdown: () => { /* no-op */ }
             };
             session._iceRestartStatsTimer = null;
@@ -1340,5 +1341,138 @@ describe('JingleSessionPC media connectivity', () => {
 
         session.close();
         expect(rtc.eventEmitter.listenerCount(RTCEvents.SELECTED_CANDIDATE_PAIR_STATS)).toBe(0);
+    });
+});
+
+describe('JingleSessionPC close', () => {
+    const offerIQ = {
+        querySelector: () => null,
+        querySelectorAll: () => []
+    };
+    let session: JingleSessionPC;
+    let closePc: jasmine.Spy;
+
+    /**
+     * Resolves once the tasks that the modification queue schedules in microtasks have run.
+     *
+     * @returns {Promise<void>}
+     */
+    function flush(): Promise<void> {
+        return new Promise(resolve => setTimeout(resolve));
+    }
+
+    /**
+     * Accepts the offer. The RESULT for the session-accept resumes the modification queue.
+     *
+     * @returns {Promise<void>}
+     */
+    function establish(): Promise<void> {
+        return new Promise((resolve, reject) => session.acceptOffer(offerIQ, resolve, reject, []));
+    }
+
+    beforeEach(() => {
+        // Another spec can leave SSRC rewriting on, which makes onTerminated() read remote tracks.
+        spyOn(FeatureFlags, 'isSsrcRewritingSupported').and.returnValue(false);
+        session = new JingleSessionPC('sid', 'peer1', 'peer2', new MockStropheConnection(), { }, { }, true, false);
+        session.initialize(
+            new MockChatRoom(),
+            new MockRTC(),
+            { setSSRCOwner: () => { }, removeSSRCOwners: () => { } }, // eslint-disable-line no-empty-function
+            { });
+        closePc = spyOn(session.peerconnection, 'close');
+    });
+
+    describe('of a session that is not established yet', () => {
+        it('closes the PeerConnection when the conference leaves', async () => {
+            session.close();
+            await flush();
+
+            expect(closePc).toHaveBeenCalledTimes(1);
+        });
+
+        it('closes the PeerConnection when the session is terminated', async () => {
+            session.onTerminated('success', 'test');
+            await flush();
+
+            expect(closePc).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('of an established session', () => {
+        beforeEach(() => establish());
+
+        it('closes the PeerConnection', async () => {
+            session.close();
+            await flush();
+
+            expect(closePc).toHaveBeenCalledTimes(1);
+        });
+
+        it('closes the PeerConnection once when close() is called twice in a row', async () => {
+            session.close();
+            session.close();
+            await flush();
+
+            expect(closePc).toHaveBeenCalledTimes(1);
+        });
+
+        // ProxyConnectionPC calls onTerminated() for a remote session-terminate and again in stop().
+        it('closes the PeerConnection once when onTerminated() runs twice in a row', async () => {
+            session.onTerminated('success', 'remote');
+            session.onTerminated('success', 'stop');
+            await flush();
+
+            expect(closePc).toHaveBeenCalledTimes(1);
+        });
+
+        it('closes the PeerConnection only after the task in progress has finished', async () => {
+            let finishTask: () => void;
+
+            (session as any).modificationQueue.push(finished => {
+                finishTask = finished;
+            });
+            await flush();
+            session.close();
+            await flush();
+
+            expect(closePc).not.toHaveBeenCalled();
+
+            finishTask();
+            await flush();
+
+            expect(closePc).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('a failure of the first offer/answer', () => {
+        let failSetRemoteDescription: (error: Error) => void;
+        let success: jasmine.Spy;
+        let failure: jasmine.Spy;
+
+        beforeEach(() => {
+            spyOn(session.peerconnection, 'setRemoteDescription').and.returnValue(new Promise((_, reject) => {
+                failSetRemoteDescription = reject;
+            }));
+            success = jasmine.createSpy('success');
+            failure = jasmine.createSpy('failure');
+            session.acceptOffer(offerIQ, success, failure, []);
+        });
+
+        it('is reported while the session has not ended', async () => {
+            failSetRemoteDescription(new Error('setRemoteDescription failed'));
+            await flush();
+
+            expect(success).not.toHaveBeenCalled();
+            expect(failure).toHaveBeenCalledOnceWith(jasmine.any(Error));
+        });
+
+        it('is not reported once the session has been closed', async () => {
+            session.close();
+            failSetRemoteDescription(new Error('The PeerConnection is closed'));
+            await flush();
+
+            expect(success).not.toHaveBeenCalled();
+            expect(failure).not.toHaveBeenCalled();
+        });
     });
 });

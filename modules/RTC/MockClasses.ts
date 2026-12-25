@@ -179,6 +179,15 @@ export class MockPeerConnection {
     }
 
     /**
+     * {@link TraceablePeerConnection.close}.
+     *
+     * @returns {void}
+     */
+    close(): void {
+        // Intentionally left blank for mock functionality
+    }
+
+    /**
      * {@link TraceablePeerConnection.createAnswer}.
      *
      * @returns {Promise<Object>}
