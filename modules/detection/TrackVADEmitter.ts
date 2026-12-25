@@ -70,8 +70,8 @@ export type MediaStreamAudioSourceNodeType = MediaStreamAudioSourceNode;
 
 /**
  * Connects an audio JitsiLocalTrack to a vadProcessor using a WebAudio AudioWorkletNode, or a ScriptProcessorNode where
- * the audio worklet cannot be loaded: browsers without AudioWorklet (Firefox before 76, Safari before 14.1), or a
- * Content Security Policy which does not allow blob: scripts.
+ * the audio worklet cannot be loaded: in Safari 14.0, which has no AudioWorklet, or under a Content Security Policy which
+ * does not allow blob: scripts.
  * Once an object is created audio from the local track flows through the processing node as raw PCM.
  * The PCM is processed by the injected vad module and a voice activity detection score is obtained, the
  * score is published to consumers via an EventEmitter.
@@ -168,10 +168,15 @@ export default class TrackVADEmitter extends EventEmitter {
 
             const emitter = new TrackVADEmitter(procNodeSampleRate, vadProcessor, localTrack[0]);
 
-            return emitter._initializeAudioContext().then(() => emitter);
+            // Release the track and the audio context on a failure. The vadProcessor life cycle is handled by whoever
+            // created this instance.
+            return emitter._initializeAudioContext()
+                .then(() => emitter)
+                .catch(error => {
+                    emitter.destroy();
 
-            // We have no exception handling at this point as there is nothing to clean up, the vadProcessor
-            // life cycle is handled by whoever created this instance.
+                    throw error;
+                });
         });
     }
 
@@ -296,6 +301,11 @@ export default class TrackVADEmitter extends EventEmitter {
      * @returns {void}
      */
     _disconnectAudioGraph(): void {
+        // The setup of the audio graph failed, so nothing was connected.
+        if (!this._audioProcessingNode) {
+            return;
+        }
+
         if ('port' in this._audioProcessingNode) {
             // Drop the PCM still on its way, and have the processor drop what it collected for its next buffer.
             this._audioProcessingNode.port.onmessage = null;

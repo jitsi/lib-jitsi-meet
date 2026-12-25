@@ -1,3 +1,5 @@
+import RTC from '../RTC/RTC';
+
 import { DetectionEvents } from './DetectionEvents';
 import TrackVADEmitter, { PCM_PROCESSOR_NAME, PCM_PROCESSOR_SOURCE } from './TrackVADEmitter';
 
@@ -203,6 +205,18 @@ describe('TrackVADEmitter', () => {
 
             expect(track.stopStream).toHaveBeenCalled();
             expect(context.close).toHaveBeenCalled();
+        });
+
+        it('releases the track and the context when the audio graph cannot be set up', async () => {
+            const error = new Error('No audio in the stream');
+
+            spyOn(RTC, 'obtainAudioAndVideoPermissions').and.returnValue(Promise.resolve([ track ]));
+            context.createMediaStreamSource.and.throwError(error);
+
+            await expectAsync(TrackVADEmitter.create('mic', 4096, vadProcessor)).toBeRejectedWith(error);
+
+            expect(track.stopStream).toHaveBeenCalledTimes(1);
+            expect(context.close).toHaveBeenCalledTimes(1);
         });
     });
 });
