@@ -374,6 +374,8 @@ export default class ChatRoom extends Listenable {
     private focusFeatures?: Set<string>;
     private subject?: string;
     private _roomCreationRetries?: number;
+    private _resourceConstraintRetries?: number;
+    private _resourceConstraintRetryTimeout?: ReturnType<typeof setTimeout>;
     private cachedShortTermCredentials?: Record<string, string>;
     public xmpp: XMPP;
     public connection: XmppConnection;
@@ -986,6 +988,9 @@ export default class ChatRoom extends Listenable {
 
             if (!this.joined) {
                 this.joined = true;
+                clearTimeout(this._resourceConstraintRetryTimeout);
+                this._resourceConstraintRetryTimeout = undefined;
+                this._resourceConstraintRetries = 0;
                 const now = this.connectionTimes['muc.joined']
                     = window.performance.now();
 
@@ -2013,6 +2018,34 @@ export default class ChatRoom extends Listenable {
             // there is nothing to retry and no credentials that would help.
             logger.warn('Room time limit reached', pres);
             this.eventEmitter.emit(XMPPEvents.ROOM_TIME_LIMIT_ERROR);
+        } else if (exists(pres,
+            ':scope>error[type="wait"]>resource-constraint[*|xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"]')) {
+            // The server temporarily rejected the join (e.g. mod_muc_rate_limit join queue is full).
+            // Retry with backoff before surfacing a connection error.
+            if (!this._resourceConstraintRetries) {
+                this._resourceConstraintRetries = 0;
+            }
+            this._resourceConstraintRetries++;
+
+            if (this._resourceConstraintRetries <= 8) {
+                const retryDelay = getJitterDelay(
+                    /* retry */ this._resourceConstraintRetries,
+                    /* minDelay */ 500,
+                    /* base */ 2,
+                    /* maxDelay */ 30000);
+
+                logger.warn(`Join rejected with wait/resource-constraint, retrying in ${retryDelay}ms`, pres);
+                clearTimeout(this._resourceConstraintRetryTimeout);
+                this._resourceConstraintRetryTimeout = setTimeout(() => {
+                    this._resourceConstraintRetryTimeout = undefined;
+                    this.join(this.password, this.replaceParticipant);
+                }, retryDelay);
+
+                return;
+            }
+
+            logger.warn('Join rejected with wait/resource-constraint after max retries', pres);
+            this.eventEmitter.emit(XMPPEvents.ROOM_CONNECT_ERROR);
         } else if (exists(pres, ':scope>error>service-unavailable')) {
             logger.warn('Maximum users limit for the room has been reached',
                 pres);
@@ -2775,6 +2808,9 @@ export default class ChatRoom extends Listenable {
      * rejected.
      */
     public leave(reason?: string): Promise<any> {
+        clearTimeout(this._resourceConstraintRetryTimeout);
+        this._resourceConstraintRetryTimeout = undefined;
+        this._resourceConstraintRetries = 0;
         this.avModeration.dispose();
         this.breakoutRooms.dispose();
         this.fileSharing.dispose();
