@@ -85,6 +85,17 @@ let disableAGC = false;
 // Enables stereo.
 let stereo = null;
 
+/**
+ * Tells whether a rejected setSinkId probe means that the browser can't change the audio output device. Safari
+ * rejects a call that is not made from a user gesture with NotAllowedError, but a call made from one still works.
+ *
+ * @param {Error} error - The error the probe was rejected with.
+ * @returns {boolean} - True when audio output device change should be disabled for the session.
+ */
+export function isSinkIdUnavailable(error) {
+    return error?.name !== 'NotAllowedError';
+}
+
 const featureDetectionAudioEl = document.createElement('audio');
 let isAudioOutputDeviceChangeAvailable = typeof featureDetectionAudioEl.setSinkId !== 'undefined';
 
@@ -94,6 +105,9 @@ let isAudioOutputDeviceChangeAvailable = typeof featureDetectionAudioEl.setSinkI
 if (isAudioOutputDeviceChangeAvailable) {
     featureDetectionAudioEl.setSinkId('')
         .catch(error => {
+            if (!isSinkIdUnavailable(error)) {
+                return;
+            }
             isAudioOutputDeviceChangeAvailable = false;
             logger.info(
                 `setSinkId probe rejected (${error?.name}); audio output device change disabled for this session`);

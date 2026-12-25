@@ -6,9 +6,21 @@ import { RTCStatsEvents } from '../RTCStats/RTCStatsEvents';
 import browser from '../browser';
 
 import audioOutputManager from './AudioOutputManager';
-import RTCUtils from './RTCUtils';
+import RTCUtils, { isSinkIdUnavailable } from './RTCUtils';
 
 describe('RTCUtils', () => {
+    describe('isSinkIdUnavailable', () => {
+        it('keeps the audio output device change when the probe needs a user gesture', () => {
+            expect(isSinkIdUnavailable(new DOMException('needs a gesture', 'NotAllowedError'))).toBeFalse();
+        });
+
+        it('disables the audio output device change for other errors', () => {
+            expect(isSinkIdUnavailable(new DOMException('not supported', 'NotSupportedError'))).toBeTrue();
+            expect(isSinkIdUnavailable(new DOMException('no device', 'NotFoundError'))).toBeTrue();
+            expect(isSinkIdUnavailable(undefined)).toBeTrue();
+        });
+    });
+
     describe('reloadMediaElement', () => {
         const stream = {} as MediaStream;
         const aborted = new DOMException('aborted', 'AbortError');
