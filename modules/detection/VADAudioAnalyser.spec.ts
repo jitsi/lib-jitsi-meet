@@ -1,14 +1,15 @@
+import JitsiConference from '../../JitsiConference';
 import { JitsiConferenceEvents } from '../../JitsiConferenceEvents';
-import EventEmitter from '../util/EventEmitter';
+import Listenable from '../util/Listenable';
 
 import TrackVADEmitter from './TrackVADEmitter';
-import VADAudioAnalyser from './VADAudioAnalyser';
+import VADAudioAnalyser, { IVADProcessor } from './VADAudioAnalyser';
 import VADNoiseDetection from './VADNoiseDetection';
 import VADTalkMutedDetection from './VADTalkMutedDetection';
 
 describe('VADAudioAnalyser', () => {
     let analyser: VADAudioAnalyser;
-    let conference: EventEmitter;
+    let conference: JitsiConference;
     let vadEmitter: jasmine.SpyObj<TrackVADEmitter>;
 
     /**
@@ -19,13 +20,15 @@ describe('VADAudioAnalyser', () => {
      * @returns {Promise<void>}
      */
     async function emitTrackEvent(event: string, muted: boolean) {
-        conference.emit(event, {
+        conference.eventEmitter.emit(event, {
             getDeviceId: () => 'mic',
             getTrackLabel: () => 'mic',
             isLocalAudioTrack: () => true,
             isMuted: () => muted
         });
-        await (analyser as any)._vadInitTracker;
+
+        // Let the promise chain of the analyser finish.
+        await new Promise(resolve => setTimeout(resolve));
     }
 
     /**
@@ -38,10 +41,17 @@ describe('VADAudioAnalyser', () => {
     }
 
     beforeEach(() => {
-        conference = new EventEmitter();
+        const vadProcessor: IVADProcessor = {
+            calculateAudioFrameVAD: () => 0,
+            getRequiredPCMFrequency: () => 44100,
+            getSampleLength: () => 480
+        };
+
+        // The analyser only listens for the events of the conference.
+        conference = new Listenable() as JitsiConference;
         vadEmitter = jasmine.createSpyObj('TrackVADEmitter', [ 'destroy', 'on', 'removeListener', 'start', 'stop' ]);
         spyOn(TrackVADEmitter, 'create').and.returnValue(Promise.resolve(vadEmitter));
-        analyser = new VADAudioAnalyser(conference as any, () => ({}) as any);
+        analyser = new VADAudioAnalyser(conference, () => vadProcessor);
     });
 
     // The services in the order JitsiConference adds them. Talk while muted needs the scores while the microphone is
