@@ -27,4 +27,32 @@ describe('SdpTransformUtil', () => {
             expect(mLine.ssrcGroups.length).toBe(2);
         });
     });
+
+    describe('MLineWrap.containsAnySSRCGroups', () => {
+        it('returns false when ssrcGroups is undefined', () => {
+            const mLine = new MLineWrap({
+                ssrcGroups: undefined
+            } as unknown as MediaDescription);
+
+            expect(mLine.containsAnySSRCGroups()).toBe(false);
+        });
+
+        it('returns false when ssrcGroups is an empty array', () => {
+            const mLine = new MLineWrap({
+                ssrcGroups: []
+            } as unknown as MediaDescription);
+
+            expect(mLine.containsAnySSRCGroups()).toBe(false);
+        });
+
+        it('returns true when ssrcGroups has at least one group', () => {
+            const mLine = new MLineWrap({
+                ssrcGroups: [
+                    { semantics: 'FID', ssrcs: '123 456' }
+                ]
+            } as unknown as MediaDescription);
+
+            expect(mLine.containsAnySSRCGroups()).toBe(true);
+        });
+    });
 });
