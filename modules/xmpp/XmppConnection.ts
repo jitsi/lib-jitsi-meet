@@ -122,6 +122,7 @@ enum ExtendedStatus {
  */
 export default class XmppConnection extends Listenable {
 
+    private _boshTokenHeaders: Optional<Record<string, string>>;
     private _options: IInternalOptions;
     private _usesWebsocket: boolean;
     private _rawInputTracker: LastSuccessTracker;
@@ -416,6 +417,10 @@ export default class XmppConnection extends Listenable {
      * @returns {void}
      */
     connect(jid: string, pass: string, callback: IConnectionStatusCallback, ...args: Parameters<Strophe.Connection['connect']>): void {
+        if (this._boshTokenHeaders) {
+            this._stropheConn.options.customHeaders = this._boshTokenHeaders;
+        }
+
         this._stropheConn.connect(jid, pass, this._stropheConnectionCb.bind(this, callback), ...args);
     }
 
@@ -434,6 +439,11 @@ export default class XmppConnection extends Listenable {
         this._status = status;
 
         if (status === Strophe.Status.CONNECTED || status === Strophe.Status.ATTACHED) {
+            if (this._boshTokenHeaders) {
+                // The server reads the token only from the request that creates the BOSH session.
+                this._stropheConn.options.customHeaders = undefined;
+            }
+
             this._maybeEnableStreamResume();
 
             // after connecting - immediately check whether shard changed,
@@ -880,8 +890,8 @@ export default class XmppConnection extends Listenable {
 
     /**
      * Sets the token that Strophe sends in a header. Browsers cannot set the Authorization header on a WebSocket, so
-     * there the token is offered as a subprotocol. Strophe reads these options on every WebSocket connect and on every
-     * BOSH request.
+     * there the token is offered as a subprotocol. For BOSH the Authorization header is sent until the connection is
+     * established.
      *
      * @param {string} token - The JWT token.
      * @private
@@ -892,7 +902,7 @@ export default class XmppConnection extends Listenable {
             // Some tokens have base64 padding, but "=" is not allowed in a subprotocol. The server decodes it.
             this._stropheConn.options.subprotocols = [ `jwt.${token.trim().replace(/=/g, '%3D')}` ];
         } else {
-            this._stropheConn.options.customHeaders = { Authorization: `Bearer ${token}` };
+            this._boshTokenHeaders = { Authorization: `Bearer ${token}` };
         }
     }
 

@@ -129,6 +129,17 @@ describe('XMPP', () => {
             xmpp.refreshToken(token).catch(() => { /* Nothing resumes the connection here. */ });
         }
 
+        /**
+         * Starts connecting without sending anything.
+         *
+         * @param {XMPP} xmpp - The XMPP instance.
+         * @returns {void}
+         */
+        function connect({ connection }: XMPP): void {
+            spyOn(connection._stropheConn, 'connect');
+            connection.connect('localhost', undefined, () => { /* Not used. */ });
+        }
+
         it('is in the service URL by default', () => {
             const { connection } = createXMPPWithToken(wsUrl);
 
@@ -154,10 +165,12 @@ describe('XMPP', () => {
         });
 
         it('is in the Authorization header for BOSH when tokenInHeader is set', () => {
-            const { connection } = createXMPPWithToken(boshUrl, true);
+            const xmpp = createXMPPWithToken(boshUrl, true);
 
-            expect(connection.service).toBe(boshUrl);
-            expect(connection.options.customHeaders).toEqual({ Authorization: 'Bearer a.b.c' });
+            connect(xmpp);
+
+            expect(xmpp.connection.service).toBe(boshUrl);
+            expect(xmpp.connection.options.customHeaders).toEqual({ Authorization: 'Bearer a.b.c' });
         });
 
         it('is replaced in the subprotocol on refresh when tokenInHeader is set', () => {
@@ -167,6 +180,15 @@ describe('XMPP', () => {
 
             expect(xmpp.connection.service).toBe(wsUrl);
             expect(xmpp.connection.options.subprotocols).toEqual([ 'jwt.d.e.f' ]);
+        });
+
+        it('is replaced in the Authorization header on refresh when tokenInHeader is set', () => {
+            const xmpp = createXMPPWithToken(boshUrl, true);
+
+            refreshToken(xmpp, 'd.e.f');
+            connect(xmpp);
+
+            expect(xmpp.connection.options.customHeaders).toEqual({ Authorization: 'Bearer d.e.f' });
         });
 
         it('has its padding encoded in the subprotocol', () => {
@@ -196,9 +218,11 @@ describe('XMPP', () => {
         });
 
         it('keeps its padding in the Authorization header', () => {
-            const { connection } = createXMPPWithToken(boshUrl, true, 'a=.b==.c=');
+            const xmpp = createXMPPWithToken(boshUrl, true, 'a=.b==.c=');
 
-            expect(connection.options.customHeaders).toEqual({ Authorization: 'Bearer a=.b==.c=' });
+            connect(xmpp);
+
+            expect(xmpp.connection.options.customHeaders).toEqual({ Authorization: 'Bearer a=.b==.c=' });
         });
 
         it('sends no header when there is no token', () => {
