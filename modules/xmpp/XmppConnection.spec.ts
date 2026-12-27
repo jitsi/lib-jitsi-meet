@@ -147,6 +147,35 @@ describe('XmppConnection', () => {
                 });
         });
     });
+    describe('token in the Authorization header for BOSH', () => {
+        const customHeaders = { Authorization: 'Bearer a.b.c' };
+
+        beforeEach(() => {
+            connection = new XmppConnection({
+                serviceUrl: 'https://localhost/http-bind',
+                tokenForHeader: 'a.b.c'
+            });
+            connection.connect('jid', undefined, () => { /* Not used. */ });
+        });
+
+        it('is sent until the connection is established', () => {
+            expect(mockStropheConnection.options.customHeaders).toEqual(customHeaders);
+
+            mockStropheConnection.simulateConnectionState(Strophe.Status.AUTHENTICATING);
+            expect(mockStropheConnection.options.customHeaders).toEqual(customHeaders);
+
+            mockStropheConnection.simulateConnectionState(Strophe.Status.CONNECTED);
+            expect(mockStropheConnection.options.customHeaders).toBeUndefined();
+        });
+
+        it('is sent again when connecting again', () => {
+            mockStropheConnection.simulateConnectionState(Strophe.Status.CONNECTED);
+            mockStropheConnection.simulateConnectionState(Strophe.Status.DISCONNECTED);
+            connection.connect('jid', undefined, () => { /* Not used. */ });
+
+            expect(mockStropheConnection.options.customHeaders).toEqual(customHeaders);
+        });
+    });
     describe('WebSocket keep-alive', () => {
         // The default keep-alive interval (60s) plus the maximum jitter (60s).
         const MAX_KEEP_ALIVE_INTERVAL = 120000;
