@@ -1,3 +1,5 @@
+import { cloneDeep } from 'lodash-es';
+
 import { AnalyticsEvents } from '../../service/statistics/AnalyticsEvents';
 import { VideoType } from '../../service/RTC/VideoType';
 import RTCStats from '../RTCStats/RTCStats';
@@ -208,6 +210,165 @@ describe('QualityController', () => {
             qualityController._performQualityOptimizations(sourceStats);
 
             expect(qualityController.receiveVideoController.setLastN).toHaveBeenCalledTimes(0);
+        });
+    });
+
+    describe('When the receive resolution is lowered because of a cpu limitation', () => {
+        let sentToBridge;
+
+        /** Requests the given height per source, with lastN at its minimum so that only the heights can be lowered. */
+        const requestHeights = (heights: Record<string, number>) => {
+            const constraints = Object.fromEntries(
+                Object.entries(heights).map(([ name, maxHeight ]) => [ name, { maxHeight } ]));
+
+            qualityController.receiveVideoController.setReceiverConstraints({
+                constraints,
+                defaultConstraints: { maxHeight: 0 },
+                lastN: 3
+            });
+        };
+
+        /** Returns the height per source in the last constraints that were sent to the bridge. */
+        const lastBridgeHeights = () => Object.fromEntries(
+            Object.entries(sentToBridge[sentToBridge.length - 1].constraints)
+                .map(([ name, value ]: [string, any]) => [ name, value.maxHeight ]));
+
+        const runCpuLimitedCycle = () => qualityController._performQualityOptimizations(sourceStats);
+
+        beforeEach(() => {
+            sentToBridge = [];
+
+            // The constraints are modified in place, keep a copy of what was sent.
+            rtc.setReceiverVideoConstraints = constraints => sentToBridge.push(cloneDeep(constraints));
+            conference.getMediaSessions = () => conference.mediaSessions;
+            options = {
+                enableAdaptiveMode: true,
+                jvb: { preferenceOrder: [ 'VP9', 'VP8', 'H264' ] },
+                lastNRampupTime: 60000,
+                p2p: {}
+            };
+            localTrack = new MockLocalTrack('1', 720, VideoType.CAMERA);
+            qualityController = new QualityController(conference, options);
+            sourceStats = {
+                avgEncodeTime: 12,
+                codec: 'VP8',
+                encodeResolution: 360,
+                qualityLimitationReason: 'cpu',
+                localTrack,
+                timestamp: 1,
+                tpc
+            };
+            data = new FixedSizeArray(10);
+            data.add(sourceStats);
+            qualityController._encodeTimeStats = new Map([ [ localTrack.rtcId, data ] ]);
+        });
+
+        describe('on a jvb session', () => {
+            beforeEach(() => {
+                conference.mediaSessions = [ { isP2P: false } ];
+            });
+
+            it('does not raise the sources that were requested at a lower height', () => {
+                requestHeights({ 'stage-v0': 2160, 'thumb1-v0': 180, 'thumb2-v0': 360 });
+                runCpuLimitedCycle();
+
+                expect(lastBridgeHeights()).toEqual({ 'stage-v0': 1080, 'thumb1-v0': 180, 'thumb2-v0': 360 });
+            });
+
+            it('lowers the highest source one level per cycle and stops at 180', () => {
+                requestHeights({ 'stage-v0': 720, 'thumb-v0': 180 });
+                sentToBridge = [];
+
+                for (let i = 0; i < 7; i++) {
+                    runCpuLimitedCycle();
+                }
+
+                expect(sentToBridge.map(({ constraints }) =>
+                    [ constraints['stage-v0'].maxHeight, constraints['thumb-v0'].maxHeight ]))
+                    .toEqual([ [ 540, 180 ], [ 480, 180 ], [ 360, 180 ], [ 270, 180 ], [ 180, 180 ] ]);
+            });
+
+            it('lowers all the sources when they were requested at the same height', () => {
+                requestHeights({ 'tile1-v0': 720, 'tile2-v0': 720 });
+                runCpuLimitedCycle();
+
+                expect(lastBridgeHeights()).toEqual({ 'tile1-v0': 540, 'tile2-v0': 540 });
+            });
+
+            it('does not request a source that was requested at height 0', () => {
+                requestHeights({ 'hidden-v0': 0, 'stage-v0': 720 });
+                runCpuLimitedCycle();
+
+                expect(lastBridgeHeights()).toEqual({ 'hidden-v0': 0, 'stage-v0': 540 });
+            });
+
+            it('limits a source that was requested at an unlimited height', () => {
+                requestHeights({ 'camera-v0': 720, 'screen-v1': -1 });
+                runCpuLimitedCycle();
+
+                expect(lastBridgeHeights()).toEqual({ 'camera-v0': 540, 'screen-v1': 540 });
+            });
+
+            it('keeps the limit when the application sends its request again', () => {
+                requestHeights({ 'stage-v0': 720, 'thumb-v0': 180 });
+                runCpuLimitedCycle();
+                requestHeights({ 'stage-v0': 720, 'thumb-v0': 180 });
+
+                expect(lastBridgeHeights()).toEqual({ 'stage-v0': 540, 'thumb-v0': 180 });
+            });
+
+            it('lets the application set a new height for all the sources afterwards', () => {
+                requestHeights({ 'stage-v0': 720, 'thumb-v0': 180 });
+                runCpuLimitedCycle();
+                qualityController.receiveVideoController.setPreferredReceiveMaxFrameHeight(720);
+
+                expect(lastBridgeHeights()).toEqual({ 'stage-v0': 720, 'thumb-v0': 720 });
+            });
+        });
+
+        describe('on a p2p session', () => {
+            let p2pSession;
+
+            /** Returns the height per source in the last constraints that were sent to the peer. */
+            const lastPeerHeights = () =>
+                Object.fromEntries(p2pSession.setReceiverVideoConstraint.calls.mostRecent().args[0]);
+
+            const startSession = (...sourceNames: string[]) => {
+                p2pSession = {
+                    isP2P: true,
+                    peerconnection: {
+                        getRemoteTracks: () => sourceNames.map(name => ({ getSourceName: () => name }))
+                    },
+                    setReceiverVideoConstraint: jasmine.createSpy('setReceiverVideoConstraint')
+                };
+
+                // The jvb session is kept while p2p is in use.
+                conference.mediaSessions = [ { isP2P: false }, p2pSession ];
+            };
+
+            it('does not raise the sources that were requested at a lower height', () => {
+                startSession('camera-v0', 'hidden-v2', 'screen-v1');
+                requestHeights({ 'camera-v0': 180, 'hidden-v2': 0, 'screen-v1': 720 });
+                runCpuLimitedCycle();
+
+                expect(lastPeerHeights()).toEqual({ 'camera-v0': 180, 'hidden-v2': 0, 'screen-v1': 540 });
+            });
+
+            it('lowers equal and unlimited heights', () => {
+                startSession('camera-v0', 'camera-v2', 'screen-v1');
+                requestHeights({ 'camera-v0': 720, 'camera-v2': 720, 'screen-v1': -1 });
+                runCpuLimitedCycle();
+
+                expect(lastPeerHeights()).toEqual({ 'camera-v0': 540, 'camera-v2': 540, 'screen-v1': 540 });
+            });
+
+            it('limits the remote sources that the application has not requested', () => {
+                startSession('camera-v0', 'screen-v1');
+                requestHeights({ 'camera-v0': 720 });
+                runCpuLimitedCycle();
+
+                expect(lastPeerHeights()).toEqual({ 'camera-v0': 540, 'screen-v1': 540 });
+            });
         });
     });
 
