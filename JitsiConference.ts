@@ -1081,21 +1081,36 @@ export default class JitsiConference extends Listenable {
    * @private
    */
     private async _doReplaceTrack(oldTrack?: JitsiLocalTrack, newTrack?: JitsiLocalTrack): Promise<void> {
-        const replaceTrackPromises = [];
-
-        if (this.jvbJingleSession) {
-            replaceTrackPromises.push(this.jvbJingleSession.replaceTrack(oldTrack, newTrack));
-        } else {
+        if (!this.jvbJingleSession) {
             logger.info('_doReplaceTrack - no JVB JingleSession');
         }
 
-        if (this.p2pJingleSession) {
-            replaceTrackPromises.push(this.p2pJingleSession.replaceTrack(oldTrack, newTrack));
-        } else {
+        if (!this.p2pJingleSession) {
             logger.info('_doReplaceTrack - no P2P JingleSession');
         }
 
-        await Promise.all(replaceTrackPromises);
+        await this._applyToSessions(session => session.replaceTrack(oldTrack, newTrack));
+    }
+
+    /**
+     * Applies a local track change to the JVB and P2P sessions, including the ones created while it is pending. Those
+     * are built from the old list of local tracks, because that list is updated only after the change is done.
+     *
+     * @param {Function} apply - Applies the change to one session.
+     * @returns {Promise<void>}
+     * @private
+     */
+    private async _applyToSessions(apply: (session: JingleSessionPC) => Promise<void>): Promise<void> {
+        const done = new Set<JingleSessionPC>();
+        const remaining = () => [ this.jvbJingleSession, this.p2pJingleSession ].filter(s => s && !done.has(s));
+
+        for (let sessions = remaining(); sessions.length; sessions = remaining()) {
+            await Promise.all(sessions.map(session => {
+                done.add(session);
+
+                return apply(session);
+            }));
+        }
     }
 
     /**
@@ -3724,12 +3739,8 @@ export default class JitsiConference extends Listenable {
                     this.getLocalTracks(mediaType)?.length);
 
                 track.setSourceName(sourceName);
-                const addTrackPromises = [];
 
-                this.p2pJingleSession && addTrackPromises.push(this.p2pJingleSession.addTracks([ track ]));
-                this.jvbJingleSession && addTrackPromises.push(this.jvbJingleSession.addTracks([ track ]));
-
-                return Promise.all(addTrackPromises)
+                return this._applyToSessions(session => session.addTracks([ track ]))
                     .then(() => {
                         this._setupNewTrack(track);
                         mediaType === MediaType.VIDEO && this._sendBridgeVideoTypeMessage(track);
