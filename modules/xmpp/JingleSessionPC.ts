@@ -1789,6 +1789,12 @@ export default class JingleSessionPC extends JingleSession {
                 success();
             })
             .catch(error => {
+                // The session was closed while the offer/answer was in progress, there is nothing to report.
+                if (this.state === JingleSessionState.ENDED) {
+                    logger.info(`${this} setOfferAnswerCycle aborted, the session has ended: ${error}`);
+
+                    return;
+                }
                 logger.error(`${this} setOfferAnswerCycle task failed: ${error}`);
                 failure(error);
             });
@@ -2177,6 +2183,11 @@ export default class JingleSessionPC extends JingleSession {
      * @returns {void}
      */
     public close(): void {
+        // A second close() would clear the queued PC close task before it runs.
+        if (this.state === JingleSessionState.ENDED) {
+            return;
+        }
+
         this.state = JingleSessionState.ENDED;
         this.establishmentDuration = undefined;
 
@@ -2221,6 +2232,9 @@ export default class JingleSessionPC extends JingleSession {
 
         // No more tasks can go in after the close task
         this.modificationQueue.shutdown();
+
+        // The queue stays paused until the session is established, so resume it or the close task never runs.
+        this.modificationQueue.resume();
     }
 
     /**
