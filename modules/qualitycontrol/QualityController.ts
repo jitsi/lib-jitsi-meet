@@ -304,7 +304,7 @@ export class QualityController {
             return;
         }
 
-        this.receiveVideoController.setPreferredReceiveMaxFrameHeight(VIDEO_QUALITY_LEVELS[currentLevel + 1].height);
+        this.receiveVideoController.limitReceiveMaxFrameHeight(VIDEO_QUALITY_LEVELS[currentLevel + 1].height);
     }
 
     /**

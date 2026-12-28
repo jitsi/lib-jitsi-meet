@@ -152,6 +152,39 @@ export default class ReceiveVideoController {
     }
 
     /**
+     * Limits the video resolution received from remote participants because of a cpu limitation. Unlike
+     * {@link setPreferredReceiveMaxFrameHeight}, the sources requested at a lower height are left as they are.
+     *
+     * @param {number} maxFrameHeight - the maximum height to be requested for remote sources.
+     * @returns {void}
+     */
+    limitReceiveMaxFrameHeight(maxFrameHeight: number): void {
+        this._maxFrameHeight = maxFrameHeight;
+
+        const individualConstraints = Object.entries(this._receiverVideoConstraints.constraints ?? {});
+
+        for (const [ , value ] of individualConstraints) {
+            // A negative height means unlimited.
+            if (value.maxHeight < 0 || value.maxHeight > maxFrameHeight) {
+                value.maxHeight = maxFrameHeight;
+            }
+        }
+
+        for (const session of this._conference.getMediaSessions()) {
+            if (session.isP2P) {
+                const sourceConstraints = this._getDefaultSourceReceiverConstraints(session, maxFrameHeight);
+
+                for (const [ sourceName, { maxHeight } ] of individualConstraints) {
+                    sourceConstraints.has(sourceName) && sourceConstraints.set(sourceName, maxHeight);
+                }
+                session.setReceiverVideoConstraint(sourceConstraints);
+            } else {
+                this._rtc.setReceiverVideoConstraints(this._receiverVideoConstraints);
+            }
+        }
+    }
+
+    /**
      * Handles the {@link JitsiConferenceEvents.MEDIA_SESSION_STARTED}, that is when the conference creates new media
      * session. The preferred receive frameHeight is applied on the media session.
      *

@@ -145,4 +145,50 @@ describe('ReceiveVideoController', () => {
             expect(passed).toEqual(constraints());
         });
     });
+
+    describe('setPreferredReceiveMaxFrameHeight', () => {
+        it('sets the same height on all the sources requested from the bridge', () => {
+            const rtcSpy = spyOn(rtc, 'setReceiverVideoConstraints');
+
+            conference.mediaSessions = [ { isP2P: false } ];
+            receiveVideoController.setReceiverConstraints({
+                constraints: {
+                    'A-v0': { maxHeight: 720 },
+                    'B-v0': { maxHeight: 180 },
+                    'C-v0': { maxHeight: 0 },
+                    'D-v1': { maxHeight: -1 }
+                }
+            });
+            receiveVideoController.setPreferredReceiveMaxFrameHeight(360);
+
+            expect(rtcSpy.calls.mostRecent().args[0].constraints).toEqual({
+                'A-v0': { maxHeight: 360 },
+                'B-v0': { maxHeight: 360 },
+                'C-v0': { maxHeight: 360 },
+                'D-v1': { maxHeight: 360 }
+            });
+        });
+
+        it('sets the same height on all the sources requested from the peer', () => {
+            const p2pSession = {
+                isP2P: true,
+                peerconnection: {
+                    getRemoteTracks: () => [ 'A-v0', 'A-v1' ].map(name => ({ getSourceName: () => name }))
+                },
+                setReceiverVideoConstraint: jasmine.createSpy('setReceiverVideoConstraint')
+            };
+
+            conference.mediaSessions = [ p2pSession ];
+            receiveVideoController.setReceiverConstraints({
+                constraints: {
+                    'A-v0': { maxHeight: 180 },
+                    'A-v1': { maxHeight: 720 }
+                }
+            });
+            receiveVideoController.setPreferredReceiveMaxFrameHeight(360);
+
+            expect(p2pSession.setReceiverVideoConstraint.calls.mostRecent().args[0])
+                .toEqual(new Map([ [ 'A-v0', 360 ], [ 'A-v1', 360 ] ]));
+        });
+    });
 });
