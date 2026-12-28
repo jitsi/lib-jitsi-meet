@@ -76,6 +76,7 @@ interface IXmppConnectionOptions {
     enableWebsocketResume?: boolean;
     serviceUrl: string;
     shard?: string;
+    tokenForHeader?: string;
     websocketKeepAlive?: number;
     websocketKeepAliveUrl?: string;
     xmppPing?: IXmppPingOptions;
@@ -121,6 +122,7 @@ enum ExtendedStatus {
  */
 export default class XmppConnection extends Listenable {
 
+    private _boshTokenHeaders: Optional<Record<string, string>>;
     private _options: IInternalOptions;
     private _usesWebsocket: boolean;
     private _rawInputTracker: LastSuccessTracker;
@@ -172,6 +174,8 @@ export default class XmppConnection extends Listenable {
      * @param {String} options.serviceUrl - The BOSH or WebSocket service URL.
      * @param {String} options.shard - The BOSH or WebSocket is connecting to this shard.
      * Useful for detecting when shard changes.
+     * @param {String} [options.tokenForHeader] - The JWT token to send in a header. Not set when there is no token or
+     * when {@link options.serviceUrl} includes it.
      * @param {String} [options.enableWebsocketResume=true] - True/false to control the stream resumption functionality.
      * It will enable automatically by default if supported by the XMPP server.
      * @param {Number} [options.websocketKeepAlive=60000] - The websocket keep alive interval.
@@ -181,7 +185,7 @@ export default class XmppConnection extends Listenable {
      * if missing the serviceUrl url will be used.
      * @param {Object} [options.xmppPing] - The xmpp ping settings.
      */
-    constructor({ enableWebsocketResume, websocketKeepAlive, websocketKeepAliveUrl, serviceUrl, shard, xmppPing }: IXmppConnectionOptions) {
+    constructor({ enableWebsocketResume, websocketKeepAlive, websocketKeepAliveUrl, serviceUrl, shard, tokenForHeader, xmppPing }: IXmppConnectionOptions) {
         super();
         this._options = {
             enableWebsocketResume: typeof enableWebsocketResume === 'undefined' ? true : enableWebsocketResume,
@@ -205,6 +209,10 @@ export default class XmppConnection extends Listenable {
             Strophe.SASLSHA1
         ]);
         this._usesWebsocket = serviceUrl.startsWith('ws:') || serviceUrl.startsWith('wss:');
+
+        if (tokenForHeader) {
+            this._setTokenForHeader(tokenForHeader);
+        }
 
         // The default maxRetries is 5, which is too long.
         this._stropheConn.maxRetries = 3;
@@ -409,6 +417,10 @@ export default class XmppConnection extends Listenable {
      * @returns {void}
      */
     connect(jid: string, pass: string, callback: IConnectionStatusCallback, ...args: Parameters<Strophe.Connection['connect']>): void {
+        if (this._boshTokenHeaders) {
+            this._stropheConn.options.customHeaders = this._boshTokenHeaders;
+        }
+
         this._stropheConn.connect(jid, pass, this._stropheConnectionCb.bind(this, callback), ...args);
     }
 
@@ -427,6 +439,11 @@ export default class XmppConnection extends Listenable {
         this._status = status;
 
         if (status === Strophe.Status.CONNECTED || status === Strophe.Status.ATTACHED) {
+            if (this._boshTokenHeaders) {
+                // The server reads the token only from the request that creates the BOSH session.
+                this._stropheConn.options.customHeaders = undefined;
+            }
+
             this._maybeEnableStreamResume();
 
             // after connecting - immediately check whether shard changed,
@@ -872,12 +889,36 @@ export default class XmppConnection extends Listenable {
     }
 
     /**
-     * This method allows renewal of the tokens if they are expiring. The token is included in the service URL.
+     * Sets the token that Strophe sends in a header. Browsers cannot set the Authorization header on a WebSocket, so
+     * there the token is offered as a subprotocol. For BOSH the Authorization header is sent until the connection is
+     * established.
      *
-     * @param {string} serviceUrl - The new service URL to connect to, if needed.
+     * @param {string} token - The JWT token.
+     * @private
+     * @returns {void}
      */
-    refreshToken(serviceUrl: string): Promise<void> {
+    _setTokenForHeader(token: string): void {
+        if (this._usesWebsocket) {
+            // Some tokens have base64 padding, but "=" is not allowed in a subprotocol. The server decodes it.
+            this._stropheConn.options.subprotocols = [ `jwt.${token.trim().replace(/=/g, '%3D')}` ];
+        } else {
+            this._boshTokenHeaders = { Authorization: `Bearer ${token}` };
+        }
+    }
+
+    /**
+     * This method allows renewal of the tokens if they are expiring.
+     *
+     * @param {string} serviceUrl - The new service URL to connect to, if needed. It includes the token, unless
+     * tokenForHeader is set.
+     * @param {string} [tokenForHeader] - The new token, if it is sent in a header.
+     */
+    refreshToken(serviceUrl: string, tokenForHeader?: string): Promise<void> {
         this._stropheConn.service = serviceUrl;
+
+        if (tokenForHeader) {
+            this._setTokenForHeader(tokenForHeader);
+        }
 
         return new Promise((resolve, reject) => {
             let timeoutId: ReturnType<typeof setTimeout> = undefined;

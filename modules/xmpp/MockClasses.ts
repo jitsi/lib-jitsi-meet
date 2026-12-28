@@ -26,6 +26,7 @@ export interface IProto {
 export class MockStropheConnection extends Listenable {
     private _connectCb?: (status: Strophe.Status) => void;
     private _proto: IProto;
+    public options: Record<string, unknown>;
     public sentIQs: any[];
 
     /**
@@ -33,6 +34,7 @@ export class MockStropheConnection extends Listenable {
      */
     constructor() {
         super();
+        this.options = {};
         this.sentIQs = [];
         this._proto = {
             socket: undefined

@@ -31,6 +31,7 @@ export interface IConnectionOptions {
     name?: string;
     p2pStunServers: any[];
     serviceUrl: string;
+    tokenInHeader?: boolean;
     websocketKeepAlive?: number;
     websocketKeepAliveUrl?: string;
     xmppPing?: any;

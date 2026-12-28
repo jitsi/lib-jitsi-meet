@@ -6,9 +6,15 @@
  * @param {number} retry - The retry number.
  * @param {number} minDelay - The minimal delay in milliseconds.
  * @param {number} base - The exponent base.
+ * @param {number} [maxDelay] - Optional maximum delay cap in milliseconds.
  * @returns {number} - The amount of waiting before trying another time given in milliseconds.
  * @private
  */
-export function getJitterDelay(retry: number, minDelay: number = 500, base: number = 2): number {
-    return Math.floor((Math.random() * ((Math.pow(base, retry) * 1000) - minDelay)) + minDelay);
+// eslint-disable-next-line max-params
+export function getJitterDelay(retry: number, minDelay: number = 500, base: number = 2, maxDelay?: number): number {
+    const upperBound = maxDelay !== undefined
+        ? Math.min(Math.pow(base, retry) * 1000, maxDelay)
+        : Math.pow(base, retry) * 1000;
+
+    return Math.floor((Math.random() * (upperBound - minDelay)) + minDelay);
 }

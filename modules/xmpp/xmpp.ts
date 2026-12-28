@@ -40,6 +40,7 @@ interface ICreateConnectionOptions {
     serviceUrl?: string;
     shard?: string;
     token?: string;
+    tokenInHeader?: boolean;
     websocketKeepAlive?: number;
     websocketKeepAliveUrl?: string;
     xmppPing?: Record<string, unknown>;
@@ -125,6 +126,7 @@ export interface IXMPPOptions {
     p2pStunServers?: Array<{ urls: string; }>;
     serviceUrl?: string;
     testing?: ITestingConfig;
+    tokenInHeader?: boolean;
     websocketKeepAlive?: number;
     websocketKeepAliveUrl?: string;
     xmppPing?: Record<string, unknown>;
@@ -192,6 +194,7 @@ const FAILURE_REGEX = /<failure.*><not-allowed\/><text>(.*)<\/text><\/failure>/g
  * @param {Object} options
  * @param {string} [options.token] - JWT token used for authentication(JWT authentication module must be enabled in
  * Prosody).
+ * @param {boolean} [options.tokenInHeader] - See {@link XMPP} constructor.
  * @param {string} options.serviceUrl - The service URL for XMPP connection.
  * @param {string} options.shard - The shard where XMPP connection initially landed.
  * @param {string} options.enableWebsocketResume - True to enable stream resumption.
@@ -205,12 +208,13 @@ function createConnection({
     serviceUrl = '/http-bind',
     shard,
     token,
+    tokenInHeader,
     websocketKeepAlive,
     websocketKeepAliveUrl,
     xmppPing }: ICreateConnectionOptions): XmppConnection {
 
     // Append token as URL param
-    if (token) {
+    if (token && !tokenInHeader) {
         // eslint-disable-next-line no-param-reassign
         serviceUrl += `${serviceUrl.indexOf('?') === -1 ? '?' : '&'}token=${token}`;
     }
@@ -219,6 +223,7 @@ function createConnection({
         enableWebsocketResume,
         serviceUrl,
         shard,
+        tokenForHeader: tokenInHeader ? token : undefined,
         websocketKeepAlive,
         websocketKeepAliveUrl,
         xmppPing
@@ -327,6 +332,8 @@ export default class XMPP extends Listenable {
      * connection with the server.
      * @param {boolean} options.enableWebsocketResume - Enables XEP-0198 stream management which will make the XMPP
      * module try to resume the session in case the Websocket connection breaks.
+     * @param {boolean} [options.tokenInHeader] - True to send the token in a header instead of the query string of the
+     * service URL: as a WebSocket subprotocol or, for BOSH, in the Authorization header.
      * @param {number} [options.websocketKeepAlive] - The websocket keep alive interval. See {@link XmppConnection}
      * constructor for more details.
      * @param {number} [options.websocketKeepAliveUrl] - The websocket keep alive url. See {@link XmppConnection}
@@ -374,6 +381,7 @@ export default class XMPP extends Listenable {
             serviceUrl: options.serviceUrl,
             shard: options.deploymentInfo.shard,
             token,
+            tokenInHeader: options.tokenInHeader,
             websocketKeepAlive: options.websocketKeepAlive,
             websocketKeepAliveUrl: options.websocketKeepAliveUrl,
             xmppPing
@@ -1522,6 +1530,10 @@ export default class XMPP extends Listenable {
         this.token = token;
 
         let serviceUrl = this.options.serviceUrl;
+
+        if (this.options.tokenInHeader) {
+            return this.connection.refreshToken(serviceUrl, token);
+        }
 
         serviceUrl += `${serviceUrl.indexOf('?') === -1 ? '?' : '&'}token=${token}`;
 
