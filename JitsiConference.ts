@@ -328,6 +328,11 @@ export default class JitsiConference extends Listenable {
     private _remoteTrackRelays = new WeakMap<JitsiRemoteTrack, () => void>();
 
     /**
+     * The remote tracks of bridge-injected sources. A voice agent has no participant to list its track.
+     */
+    private _syntheticTracks = new WeakSet<JitsiRemoteTrack>();
+
+    /**
      * The default language remote audio is translated into for every speaker, or null when off.
      * Per-participant overrides in {@link _participantTranslationLanguages} take precedence over this.
      */
@@ -4477,7 +4482,7 @@ export default class JitsiConference extends Listenable {
      * replacing any attached before. With SSRC rewriting a track is reused for other sources, so the owner and
      * whether the source is a translation are read when each event fires, not when the track was first added.
      * Called again on every remap, which also restores the relays for an application that strips the track's
-     * listeners when it handles TRACK_REMOVED.
+     * listeners when it handles TRACK_REMOVED, and lists a track that was remapped to a bridge-injected source.
      *
      * @param {JitsiRemoteTrack} track - The remote track.
      * @returns {void}
@@ -4485,6 +4490,7 @@ export default class JitsiConference extends Listenable {
      */
     attachRemoteTrackRelays(track: JitsiRemoteTrack): void {
         this._remoteTrackRelays.get(track)?.();
+        this._signalingLayer.isSyntheticSource(track.getSourceName()) && this._syntheticTracks.add(track);
 
         const emitter = this.eventEmitter;
         const isTranslated = (): boolean => {
@@ -4567,21 +4573,19 @@ export default class JitsiConference extends Listenable {
      * @internal
      */
     onRemoteTrackRemoved(removedTrack: JitsiRemoteTrack): void {
-        this.getParticipants().forEach(participant => {
-            const tracks = participant.getTracks();
+        // The removal is reported more than once when a session ends, so only a track which is still listed counts.
+        let isListed = this._syntheticTracks.delete(removedTrack);
 
-            for (let i = 0; i < tracks.length; i++) {
-                if (tracks[i] === removedTrack) {
-                    // Since the tracks have been compared and are
-                    // considered equal the result of splice can be ignored.
-                    participant._tracks.splice(i, 1);
+        for (const participant of this.getParticipants()) {
+            const index = participant._tracks.indexOf(removedTrack);
 
-                    this.eventEmitter.emit(JitsiConferenceEvents.TRACK_REMOVED, removedTrack);
-
-                    break;
-                }
+            if (index !== -1) {
+                participant._tracks.splice(index, 1);
+                isListed = true;
             }
-        }, this);
+        }
+
+        isListed && this.eventEmitter.emit(JitsiConferenceEvents.TRACK_REMOVED, removedTrack);
     }
 
     /**
