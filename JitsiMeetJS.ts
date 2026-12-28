@@ -392,7 +392,7 @@ const JitsiMeetJS = {
         } = options;
 
         if (rtcstatsStoreLogs) {
-            Logger.addGlobalTransport(RTCStats.getDefaultLogCollector(rtcstatsLogFlushSizeBytes));
+            RTCStats.initLogCollection(rtcstatsLogFlushSizeBytes);
         }
 
         // @ts-ignore
@@ -476,7 +476,7 @@ const JitsiMeetJS = {
         // Provide a solid default config in case of JaaS.
         if (appId.startsWith('vpaas-magic-cookie')) {
             // Initialize RTCStats logging.
-            Logger.addGlobalTransport(RTCStats.getDefaultLogCollector());
+            RTCStats.initLogCollection();
 
             const useStage = options.jaas?.useStaging ?? false;
             const jaasDomain = useStage ? 'staging.8x8.vc' : '8x8.vc';
