@@ -6,9 +6,25 @@ import { RTCStatsEvents } from '../RTCStats/RTCStatsEvents';
 import browser from '../browser';
 
 import audioOutputManager from './AudioOutputManager';
-import RTCUtils from './RTCUtils';
+import RTCUtils, { isSinkIdUnavailable } from './RTCUtils';
 
 describe('RTCUtils', () => {
+    describe('isSinkIdUnavailable', () => {
+        it('keeps the audio output device change when Safari needs a user gesture', () => {
+            expect(isSinkIdUnavailable(new DOMException('needs a gesture', 'NotAllowedError'), true)).toBeFalse();
+        });
+
+        it('disables the audio output device change when another browser denies the permission', () => {
+            expect(isSinkIdUnavailable(new DOMException('denied', 'NotAllowedError'), false)).toBeTrue();
+        });
+
+        it('disables the audio output device change for other errors', () => {
+            expect(isSinkIdUnavailable(new DOMException('not supported', 'NotSupportedError'), true)).toBeTrue();
+            expect(isSinkIdUnavailable(new DOMException('no device', 'NotFoundError'), true)).toBeTrue();
+            expect(isSinkIdUnavailable(undefined, true)).toBeTrue();
+        });
+    });
+
     describe('reloadMediaElement', () => {
         const stream = {} as MediaStream;
         const aborted = new DOMException('aborted', 'AbortError');
