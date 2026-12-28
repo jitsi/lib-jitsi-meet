@@ -429,4 +429,57 @@ describe('XMPP', () => {
             expect(xmpp.isServerFeatureSupported(POLLS_CLOSE)).toBe(true);
         });
     });
+
+    describe('tryParseJSONAndVerify', () => {
+        let xmpp: XMPP;
+
+        beforeEach(() => {
+            xmpp = createXMPP();
+        });
+
+        afterEach(() => {
+            xmpp.disconnect();
+        });
+
+        it('decodes HTML entities in the strings at any level', () => {
+            const json = JSON.stringify({
+                count: 1,
+                empty: null,
+                final: true,
+                transcript: [ { text: 'it&#39;s &lt;b&gt; &amp; &quot;c&quot;' } ],
+                type: 'transcription-result'
+            });
+
+            expect(xmpp.tryParseJSONAndVerify(json)).toEqual({
+                count: 1,
+                empty: null,
+                final: true,
+                transcript: [ { text: 'it\'s <b> & "c"' } ],
+                type: 'transcription-result'
+            });
+        });
+
+        it('decodes an entity only once', () => {
+            expect(xmpp.tryParseJSONAndVerify('{"type":"a","text":"&amp;quot;"}')).toEqual({
+                text: '&quot;',
+                type: 'a'
+            });
+        });
+
+        it('does not let an entity in a string change the rest of the message', () => {
+            const text = 'x&quot;,&quot;type&quot;:&quot;b&quot;,&quot;other&quot;:&quot;y';
+
+            expect(xmpp.tryParseJSONAndVerify(JSON.stringify({ type: 'a', // eslint-disable-line sort-keys
+                text }))).toEqual({
+                text: 'x","type":"b","other":"y',
+                type: 'a'
+            });
+        });
+
+        it('returns false for a value that is not a JSON object with a type', () => {
+            for (const text of [ '', '{not json', 'null', '1', '"&quot;"', '{"text":"a"}' ]) {
+                expect(xmpp.tryParseJSONAndVerify(text)).withContext(text).toBe(false);
+            }
+        });
+    });
 });

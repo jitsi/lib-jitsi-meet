@@ -289,6 +289,28 @@ export const FEATURE_AUDIO_TRANSLATION: string = 'http://jitsi.org/protocol/audi
 export const FEATURE_E2EE: string = 'https://jitsi.org/meet/e2ee';
 
 /**
+ * Decodes the HTML entities in all the strings of a parsed JSON value. Jigasi encodes some characters like that, for
+ * example the apostrophes in the subtitles. The value has to be parsed first: decoding the JSON text itself can turn
+ * an entity in a string into a quote that ends the string, and change the rest of the message.
+ *
+ * @param {T} value - The parsed JSON value.
+ * @returns {T} The value with the strings decoded. Objects and arrays are changed in place.
+ */
+function unescapeStrings<T>(value: T): T {
+    if (typeof value === 'string') {
+        return unescape(value) as T;
+    }
+
+    if (value && typeof value === 'object') {
+        for (const key of Object.keys(value) as Array<keyof T>) {
+            value[key] = unescapeStrings(value[key]);
+        }
+    }
+
+    return value;
+}
+
+/**
  * @internal
  */
 export default class XMPP extends Listenable {
@@ -1492,9 +1514,7 @@ export default class XMPP extends Listenable {
         }
 
         try {
-            // Note: we use `unescape` to also convert HTML entities to UTF-8 since
-            // Jigasi seems to encode them like that in some circumstances.
-            const json = safeJsonParse(unescape(jsonString));
+            const json = unescapeStrings(safeJsonParse(jsonString));
 
             // Handle non-exception-throwing cases:
             // Neither JSON.parse(false) or JSON.parse(1234) throw errors,
