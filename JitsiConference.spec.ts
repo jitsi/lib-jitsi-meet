@@ -6,6 +6,7 @@ import JitsiConferenceEventManager from './JitsiConferenceEventManager';
 import JitsiConnection from './JitsiConnection';
 import { JitsiTrackEvents } from './JitsiTrackEvents';
 import JitsiRemoteTrack from './modules/RTC/JitsiRemoteTrack';
+import FeatureFlags from './modules/flags/FeatureFlags';
 import { P2PFallbackReason } from './modules/qualitycontrol/QualityController';
 import { ReceiverAudioController } from './modules/qualitycontrol/ReceiveAudioController';
 import TraceablePeerConnection from './modules/RTC/TraceablePeerConnection';
@@ -1467,6 +1468,96 @@ describe('JitsiConference', () => {
 
                 expect(payloadsOf(JitsiConferenceEvents.TRANSLATED_SOURCE_SENDING_CHANGED))
                     .toEqual(payloadsOf(JitsiConferenceEvents.SYNTHETIC_SOURCE_SENDING_CHANGED));
+            });
+        });
+
+        describe('audio level of a source that stops sending', () => {
+            let agentTrack: JitsiRemoteTrack;
+            let speakerTrack: JitsiRemoteTrack;
+            let tpc: TraceablePeerConnection;
+
+            const addTrack = (owner: string, ssrc: number) => {
+                const track = new JitsiRemoteTrack(
+                    null, conference, owner, new MediaStream(),
+                    jasmine.createSpyObj('MediaStreamTrack', [ 'addEventListener' ]),
+                    MediaType.AUDIO, undefined, ssrc, false, false, `${owner}-a0`);
+
+                tpc.remoteTracksBySsrc.set(ssrc, track);
+                conference.attachRemoteTrackRelays(track);
+
+                return track;
+            };
+            const setSending = (sending: boolean) =>
+                onSendingChanged({ kind: 'agent', sending, sourceName: 'agent-0dae1739-a0', timestamp: 1 });
+            const levels = () => emitted
+                .filter(([ name ]) => name === JitsiConferenceEvents.TRACK_AUDIO_LEVEL_CHANGED)
+                .map(([ , ...args ]) => args);
+
+            beforeEach(() => {
+                spyOn(FeatureFlags, 'isSsrcRewritingSupported').and.returnValue(true);
+                tpc = Object.assign(Object.create(TraceablePeerConnection.prototype), { remoteTracksBySsrc: new Map() });
+                conference.getActivePeerConnection = () => tpc;
+                conference.jvbJingleSession = { peerconnection: tpc };
+                speakerTrack = addTrack('abcdef12', 1);
+                agentTrack = addTrack('agent-0dae1739', 2);
+            });
+
+            it('is cleared, and stays so while the browser goes on reporting the last one', () => {
+                agentTrack.setAudioLevel(0.4, tpc);
+                setSending(false);
+                agentTrack.setAudioLevel(0.4, tpc);
+
+                expect(levels()).toEqual([ [ 'agent-0dae1739', 0.4 ], [ 'agent-0dae1739', 0 ] ]);
+            });
+
+            it('is reported again once the source sends again', () => {
+                setSending(false);
+                setSending(true);
+                agentTrack.setAudioLevel(0.4, tpc);
+
+                expect(levels()).toEqual([ [ 'agent-0dae1739', 0 ], [ 'agent-0dae1739', 0.4 ] ]);
+            });
+
+            it('is reported again after 10 seconds when the message that the source sends again was lost', () => {
+                jasmine.clock().withMock(() => {
+                    jasmine.clock().mockDate(new Date(0));
+                    setSending(false);
+                    jasmine.clock().tick(9999);
+                    agentTrack.setAudioLevel(0.4, tpc);
+
+                    expect(levels()).toEqual([ [ 'agent-0dae1739', 0 ] ]);
+
+                    jasmine.clock().tick(1);
+                    agentTrack.setAudioLevel(0.4, tpc);
+
+                    expect(levels()).toEqual([ [ 'agent-0dae1739', 0 ], [ 'agent-0dae1739', 0.4 ] ]);
+                });
+            });
+
+            it('does not affect the other tracks', () => {
+                speakerTrack.setAudioLevel(0.3, tpc);
+                setSending(false);
+                speakerTrack.setAudioLevel(0.5, tpc);
+
+                expect(levels()).toEqual([ [ 'abcdef12', 0.3 ], [ 'agent-0dae1739', 0 ], [ 'abcdef12', 0.5 ] ]);
+            });
+
+            it('is reported for the source the track is remapped to', () => {
+                setSending(false);
+                agentTrack.setOwner('fedcba21');
+                agentTrack.setSourceName('fedcba21-a0');
+                agentTrack.setAudioLevel(0.4, tpc);
+
+                expect(levels()).toEqual([ [ 'agent-0dae1739', 0 ], [ 'fedcba21', 0.4 ] ]);
+            });
+
+            it('is left alone without a track for the source', () => {
+                onSendingChanged({ sending: false, sourceName: 'agent-ffffffff-a0', timestamp: 1 });
+                conference.jvbJingleSession = null;
+                setSending(false);
+
+                expect(levels()).toEqual([]);
+                expect(payloadsOf(JitsiConferenceEvents.SYNTHETIC_SOURCE_SENDING_CHANGED).length).toBe(2);
             });
         });
 

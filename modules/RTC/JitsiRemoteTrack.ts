@@ -12,6 +12,7 @@ import { isValidNumber } from '../util/MathUtil';
 
 import JitsiTrack from './JitsiTrack';
 import RTC from './RTC';
+import TraceablePeerConnection from './TraceablePeerConnection';
 
 const logger = getLogger('rtc:JitsiRemoteTrack');
 
@@ -23,6 +24,12 @@ let ttfmTrackerVideoAttached = false;
  * container for every event in the list.
  */
 const containerEvents = [ 'abort', 'canplaythrough', 'ended', 'error', 'stalled', 'suspend', 'waiting' ];
+
+/**
+ * How long, in milliseconds, the browser goes on reporting the last audio level of a source that stopped.
+ * https://www.w3.org/TR/webrtc/#dom-rtcrtpreceiver-getsynchronizationsources
+ */
+const STALE_AUDIO_LEVEL_DURATION = 10000;
 
 /* eslint-disable max-params */
 
@@ -48,6 +55,11 @@ export default class JitsiRemoteTrack extends JitsiTrack {
     private _muted: boolean;
     private _hasBeenMuted: boolean;
     private _ssrc: number;
+
+    /**
+     * The timestamp (Date.now()) until which the audio levels from the browser are ignored, see {@link setSending}.
+     */
+    private _staleAudioLevelUntil: number = 0;
 
     public ownerEndpointId: string;
     public isP2P: boolean;
@@ -523,6 +535,32 @@ export default class JitsiRemoteTrack extends JitsiTrack {
      */
     override setSourceName(name: string): void {
         this._sourceName = name;
+        this._staleAudioLevelUntil = 0;
+    }
+
+    /**
+     * Clears the audio level when the synthetic source of this track, e.g. a voice agent's, stops sending.
+     *
+     * @param {boolean} isSending - Whether the source is sending.
+     * @param {TraceablePeerConnection} tpc - The peerconnection of the track.
+     * @returns {void}
+     * @internal
+     */
+    setSending(isSending: boolean, tpc: TraceablePeerConnection): void {
+        // Not until it sends again: that message is lost if the bridge channel is down.
+        this._staleAudioLevelUntil = isSending ? 0 : Date.now() + STALE_AUDIO_LEVEL_DURATION;
+        isSending || this.setAudioLevel(0, tpc);
+    }
+
+    /**
+     * Sets the audio level of the track.
+     *
+     * @param {number} audioLevel - The level, between 0 and 1.
+     * @param {TraceablePeerConnection} [tpc] - The peerconnection the level was read from.
+     * @returns {void}
+     */
+    override setAudioLevel(audioLevel: number, tpc?: TraceablePeerConnection): void {
+        super.setAudioLevel(Date.now() < this._staleAudioLevelUntil ? 0 : audioLevel, tpc);
     }
 
     /**

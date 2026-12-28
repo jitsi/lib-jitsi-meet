@@ -1356,6 +1356,18 @@ export default class TraceablePeerConnection {
         track.setMute(isMuted);
     }
 
+    /**
+     * Handles the start and the stop of a synthetic audio source, as reported by the bridge.
+     *
+     * @param {string} sourceName - The name of the synthetic source.
+     * @param {boolean} isSending - Whether the source is sending.
+     * @internal
+     */
+    _sourceSendingChanged(sourceName: string, isSending: boolean): void {
+        this.getRemoteTracks(undefined, MediaType.AUDIO).find(t => t.getSourceName() === sourceName)
+            ?.setSending(isSending, this);
+    }
+
     /* eslint-enable max-params */
 
     /**

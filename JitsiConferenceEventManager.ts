@@ -612,6 +612,8 @@ export default class JitsiConferenceEventManager {
         });
 
         rtc.addListener(RTCEvents.TRANSLATED_SOURCE_SENDING_CHANGED, (change: ISyntheticSourceSendingChange) => {
+            conference.jvbJingleSession?.peerconnection._sourceSendingChanged(change.sourceName, change.sending);
+
             // The kind in the event wins, then the one recorded from the sources map.
             const payload = {
                 ...change,
