@@ -3264,6 +3264,7 @@ export default class JitsiConference extends Listenable {
         this._delayedIceFailed && this._delayedIceFailed.cancel();
 
         this._maybeClearSITimeout();
+        this._maybeClearDeferredStartP2P();
 
         // Close both JVb and P2P JingleSessions
         if (this.jvbJingleSession) {
