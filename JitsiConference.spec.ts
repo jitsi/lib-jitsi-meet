@@ -943,6 +943,72 @@ describe('JitsiConference', () => {
         });
     });
 
+    describe('deferred P2P start', () => {
+        const ROOM = 'room@conference.example.com';
+        const BACK_TO_P2P_DELAY = 5;
+        let conference: any;
+
+        beforeEach(() => {
+            jasmine.clock().install();
+            spyOn(Statistics, 'sendAnalytics');
+
+            // The real prototype methods with only the members that _maybeStartOrStopP2P and leave use.
+            conference = Object.assign(Object.create(JitsiConference.prototype), {
+                _buildDesiredTranslations: () => new Map(),
+                _firefoxP2pEnabled: true,
+                _sendConferenceLeftAnalyticsEvent: () => { /* stubbed */ },
+                _signalingLayer: { setChatRoom: () => { /* stubbed */ } },
+                _startP2PSession: jasmine.createSpy('_startP2PSession'),
+                backToP2PDelay: BACK_TO_P2P_DELAY,
+                eventManager: { removeXMPPListeners: () => { /* stubbed */ } },
+                getLocalTracks: () => [],
+                getParticipants: () => [ {
+                    getBotType: () => undefined,
+                    getId: () => 'bbbbbbbb',
+                    getJid: () => `${ROOM}/bbbbbbbb`,
+                    hasFeature: () => false
+                } ],
+                isE2EEEnabled: () => false,
+                isP2PEnabled: () => true,
+                isP2PTestModeEnabled: () => false,
+                options: { config: {} },
+                qualityController: {
+                    audioController: { getServiceIncludes: () => [] },
+                    dispose: () => { /* stubbed */ }
+                },
+                room: {
+                    leave: () => Promise.resolve(),
+                    myroomjid: `${ROOM}/aaaaaaaa`,
+                    removeListener: () => { /* stubbed */ }
+                },
+                rtc: {
+                    closeBridgeChannel: () => { /* stubbed */ },
+                    destroy: () => { /* stubbed */ }
+                }
+            });
+
+            // A participant left and only one peer remains.
+            conference._maybeStartOrStopP2P(true);
+        });
+
+        afterEach(() => {
+            jasmine.clock().uninstall();
+        });
+
+        it('starts P2P after the delay', () => {
+            expect(conference._startP2PSession).not.toHaveBeenCalled();
+            jasmine.clock().tick(BACK_TO_P2P_DELAY * 1000);
+            expect(conference._startP2PSession).toHaveBeenCalledOnceWith(`${ROOM}/bbbbbbbb`);
+        });
+
+        it('does not start P2P when the conference was left during the delay', async () => {
+            await conference.leave();
+            jasmine.clock().tick(BACK_TO_P2P_DELAY * 1000);
+
+            expect(conference._startP2PSession).not.toHaveBeenCalled();
+        });
+    });
+
     describe('P2P quality fallback', () => {
         // The methods under test only touch their own instance state, so they are exercised against a minimal
         // stand-in rather than a fully constructed conference.
