@@ -5,6 +5,21 @@ import { $build, Strophe } from 'strophe.js';
 import { getFirstChildElement } from '../util/XMLUtils';
 
 /**
+ * The parts of a Strophe.TimedHandler used here.
+ */
+interface ITimedHandler {
+	reset(): void;
+}
+
+/**
+ * The Strophe handlers of a lost connection, to be restored when the stream is resumed.
+ */
+interface IResumeState {
+	handlers: Strophe.Handler[];
+	timedHandlers: ITimedHandler[];
+}
+
+/**
 * StropheJS - Stream Management XEP-0198
 *
 * This plugin implements stream management ACK capabilities of the specs XEP-0198.
@@ -39,7 +54,9 @@ interface IStreamManagementPlugin {
 	_originalOnStreamFeaturesAfterSASL?: (...args: any[]) => any;
 	_originalDoDisconnect?: (...args: any[]) => any;
 	_originalDisconnect?: (...args: any[]) => any;
-	_resumeState?: any;
+	_originalDeleteHandler?: (handler: Strophe.Handler) => void;
+	_originalDeleteTimedHandler?: (handler: ITimedHandler) => void;
+	_resumeState?: IResumeState;
 	_storedJid?: string;
 	_ackHandler?: any;
 	_enabledHandler?: any;
@@ -59,6 +76,8 @@ interface IStreamManagementPlugin {
 	xmlOutput(elem: Element): any;
 	_interceptDisconnect(): void;
 	_interceptDoDisconnect(): void;
+	_interceptDeleteHandler(handler: Strophe.Handler): void;
+	_interceptDeleteTimedHandler(handler: ITimedHandler): void;
 	_interceptConnectArgs(): void;
 	_onStreamFeaturesAfterSASL(elem: Element): any;
 	_incomingStanzaHandler(elem: Element): boolean;
@@ -251,6 +270,12 @@ const streamManagement: IStreamManagementPlugin = {
 
 		this._originalDisconnect = this._c.disconnect;
 		this._c.disconnect = this._interceptDisconnect.bind(this);
+
+		this._originalDeleteHandler = this._c.deleteHandler;
+		this._c.deleteHandler = this._interceptDeleteHandler.bind(this);
+
+		this._originalDeleteTimedHandler = this._c.deleteTimedHandler;
+		this._c.deleteTimedHandler = this._interceptDeleteTimedHandler.bind(this);
 	},
 
 	_interceptDisconnect: function(): void {
@@ -262,13 +287,15 @@ const streamManagement: IStreamManagementPlugin = {
 		if (this.getResumeToken()
 				&& !this._resuming
 				&& this._c.connected && !this._c.disconnecting) {
+			const { addHandlers, addTimeds, handlers, removeHandlers, removeTimeds, timedHandlers } = this._c;
+
+			// Strophe adds and deletes handlers only when it receives data or checks its timers, so some changes may
+			// still be pending.
 			this._resumeState = {
-				handlers: this._c.handlers,
-				timedHandlers: this._c.timedHandlers,
-				removeTimeds: this._c.removeTimeds,
-				removeHandlers: this._c.removeHandlers,
-				addTimeds: this._c.addTimeds,
-				addHandlers: this._c.addHandlers
+				handlers: [ ...handlers, ...addHandlers ]
+					.filter((h: Strophe.Handler) => !removeHandlers.includes(h)),
+				timedHandlers: [ ...timedHandlers, ...addTimeds ]
+					.filter((h: ITimedHandler) => !removeTimeds.includes(h))
 			};
 			this._storedJid = this._c.jid;
 
@@ -280,6 +307,23 @@ const streamManagement: IStreamManagementPlugin = {
 		this._c._data = [];
 
 		this._originalDoDisconnect!.apply(this._c, arguments);
+	},
+
+	_interceptDeleteHandler: function(handler: Strophe.Handler): void {
+		// The handler may be deleted while the connection is lost, in which case it must not be restored.
+		if (this._resumeState) {
+			this._resumeState.handlers = this._resumeState.handlers.filter(h => h !== handler);
+		}
+
+		this._originalDeleteHandler!.call(this._c, handler);
+	},
+
+	_interceptDeleteTimedHandler: function(handler: ITimedHandler): void {
+		if (this._resumeState) {
+			this._resumeState.timedHandlers = this._resumeState.timedHandlers.filter(h => h !== handler);
+		}
+
+		this._originalDeleteTimedHandler!.call(this._c, handler);
 	},
 
 	_interceptConnectArgs: function(): void {
@@ -337,19 +381,9 @@ const streamManagement: IStreamManagementPlugin = {
 		} else if (status === Strophe.Status.BINDREQUIRED)  {
 			this._c.jid = this._storedJid;
 
-			// Restore Strophe handlers
-			for (const h of (this._resumeState.handlers || [])
-					.concat(this._resumeState.addHandlers || [])) {
-				this._c._addSysHandler(h.handler, h.ns, h.name, h.type, h.id);
-			}
-			for (const h of (this._resumeState.timedHandlers || [])
-					.concat(this._resumeState.addTimeds)) {
-				this._c.addTimedHandler(h.period, h.handler);
-			}
-			for (const h of (this._resumeState.removeTimeds || [])
-					.concat(this._resumeState.removeHandlers || [])) {
-				this._c.deleteTimedHandler(h);
-			}
+			// Restore the same handler objects instead of creating new ones: a new one would lose the options it was
+			// added with, such as the sender to match, and could not be deleted with the reference its owner has.
+			this._c.addHandlers.push(...this._resumeState!.handlers);
 
 			// FIXME check conditions if there's session ID and if enabled
 			this._c.send($build('resume', {
@@ -410,6 +444,13 @@ const streamManagement: IStreamManagementPlugin = {
 		this._c.do_bind = false; // No need to bind our resource anymore
 		this._c.authenticated = true;
 		this._c.restored = true;
+
+		// Strophe drops the timed handlers it finds before the connection is authenticated, so they cannot be restored
+		// together with the other handlers. The time without a connection does not count.
+		for (const h of this._resumeState!.timedHandlers) {
+			h.reset();
+			this._c.addTimeds.push(h);
+		}
 
 		if (this._unacknowledgedStanzas.length > 0) {
 			this.logging && Strophe.debug('SM Sending unacknowledged stanzas', this._unacknowledgedStanzas);
