@@ -233,7 +233,8 @@ export const parser = {
             if (node) {
                 packet.c(node.tagName, node.attributes);
                 if (node.value) {
-                    packet.t(node.value);
+                    // A value can come from the user, e.g. the display name, and some values are numbers or booleans.
+                    packet.t(stripXMLInvalidChars(String(node.value)));
                 }
                 if (node.children) {
                     this.json2packet(node.children, packet);

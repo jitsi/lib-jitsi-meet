@@ -152,6 +152,33 @@ describe('ChatRoom', () => {
         });
     });
 
+    describe('json2packet', () => {
+        const build = (value: any) => {
+            const pres = $pres({ to: 'tojid' });
+
+            parser.json2packet([ {
+                attributes: { xmlns: 'http://jabber.org/protocol/nick' },
+                tagName: 'nick',
+                value
+            } ], pres);
+
+            return pres.tree().getElementsByTagName('nick')[0].textContent;
+        };
+
+        it('strips the characters that XML does not allow', () => {
+            expect(build('Anna\u0002 Smith')).toBe('Anna Smith');
+        });
+
+        it('keeps the characters that XML allows', () => {
+            expect(build('Zoë 😀 <&>')).toBe('Zoë 😀 <&>');
+        });
+
+        it('accepts values that are not strings', () => {
+            expect(build(1766600000000)).toBe('1766600000000');
+            expect(build(true)).toBe('true');
+        });
+    });
+
     describe('onPresence', () => {
         let room: ChatRoom;
         let emitterSpy: jasmine.Spy;
